@@ -5,6 +5,7 @@ on:
     branches: [main, master]
   pull_request:
     branches: [main, master]
+  workflow_dispatch:
 
 jobs:
   backend-test:
@@ -36,6 +37,7 @@ jobs:
           AGENT_ENABLED: "true"
           GROQ_API_KEY: ""
         run: |
+          mkdir -p data data/ci_backups
           python -m alembic upgrade head
           python -m pytest -m "not agent_eval" -p no:faulthandler
           python scripts/backup_db.py backup --backup-dir data/ci_backups --retention 2
