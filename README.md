@@ -1,1 +1,1 @@
-# Bloch-Sphere-Agent
+# QubitLab
