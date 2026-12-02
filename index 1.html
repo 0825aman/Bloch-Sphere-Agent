@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Complete 3D Bloch Sphere Quantum Simulator</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background-color: #090d16;
+            color: #f1f5f9;
+        }
+        #ui-panel {
+            position: absolute;
+            z-index: 2;
+            top: 12px;
+            left: 12px;
+            width: 225px;
+            max-height: calc(100vh - 24px);
+            overflow-y: auto;
+            background: rgba(15, 23, 42, 0.88);
+            border: 1px solid #334155;
+            border-radius: 12px;
+            padding: 9px;
+            backdrop-filter: blur(10px);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+        }
+        #ui-panel::-webkit-scrollbar { width: 6px; }
+        #ui-panel::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+        
+        h2 {
+            margin: 0;
+            font-size: 1rem;
+            color: #38bdf8;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        #panel-toggle {
+            padding: 3px 7px;
+            line-height: 1;
+            font-size: 0.85rem;
+        }
+        #ui-panel.collapsed #panel-content { display: none; }
+        #ui-panel.collapsed { width: auto; min-width: 150px; }
+        .section-title {
+            font-size: 0.7rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: #94a3b8;
+            margin: 10px 0 5px;
+            font-weight: 700;
+        }
+        .btn-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 6px;
+        }
+        .btn-grid-3 {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 6px;
+        }
+        button, select {
+            background: #1e293b;
+            color: #f8fafc;
+            border: 1px solid #475569;
+            padding: 5px 6px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 0.72rem;
+            transition: all 0.15s ease;
+        }
+        select { width: 100%; }
+        .gate-controls { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+        .gate-controls button { min-width: 58px; }
+        button:hover:not(:disabled) {
+            background: #38bdf8;
+            color: #090d16;
+            border-color: #38bdf8;
+        }
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        .slider-box {
+            background: #1e293b;
+            padding: 8px;
+            border-radius: 8px;
+            border: 1px solid #334155;
+            margin-top: 6px;
+        }
+        .slider-header {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.85rem;
+            margin-bottom: 6px;
+        }
+        input[type="range"] {
+            width: 100%;
+            accent-color: #38bdf8;
+            margin-bottom: 8px;
+        }
+        .reset-btn {
+            width: 100%;
+            margin-top: 8px;
+            background: #ef4444;
+            border-color: #ef4444;
+            color: white;
+            padding: 9px;
+        }
+        .reset-btn:hover:not(:disabled) {
+            background: #dc2626;
+            color: white;
+            border-color: #dc2626;
+        }
+        #telemetry {
+            margin-top: 9px;
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-left: 3px solid #facc15;
+            border-radius: 6px;
+            padding: 10px;
+            font-size: 0.8rem;
+            line-height: 1.5;
+            font-family: 'Consolas', 'Courier New', monospace;
+        }
+        .legend {
+            position: absolute;
+            z-index: 2;
+            bottom: 16px;
+            right: 16px;
+            background: rgba(15, 23, 42, 0.8);
+            border: 1px solid #334155;
+            padding: 10px 14px;
+            border-radius: 8px;
+            font-size: 0.78rem;
+            color: #cbd5e1;
+        }
+        .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+        canvas { position: fixed; top: 0; }
+        @media (max-width: 760px) {
+            #ui-panel {
+                top: 8px;
+                left: 8px;
+                width: min(225px, calc(100vw - 16px));
+                max-height: calc(70vh - 16px);
+                padding: 8px;
+            }
+            #ui-panel.collapsed { width: auto; }
+            .section-title { margin-top: 8px; }
+            .reset-btn { margin-top: 7px; }
+            #telemetry { margin-top: 7px; padding: 7px; }
+            .legend { bottom: 8px; right: 8px; }
+        }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+
+<div id="ui-panel">
+    <h2><span>Bloch Sphere <span style="font-size:0.7rem; color:#94a3b8;">3D</span></span><button id="panel-toggle" type="button" aria-expanded="true" aria-controls="panel-content" onclick="togglePanel()">−</button></h2>
+    <div id="panel-content">
+    <div class="section-title">Choose a gate</div>
+    <div class="gate-controls">
+        <select id="gate-select" aria-label="Choose a quantum gate">
+            <optgroup label="Pauli & Hadamard">
+                <option value="X">X — Pauli X</option>
+                <option value="Y">Y — Pauli Y</option>
+                <option value="Z">Z — Pauli Z</option>
+                <option value="H">H — Hadamard</option>
+            </optgroup>
+            <optgroup label="Phase & square-root">
+                <option value="S">S</option>
+                <option value="Sdg">S†</option>
+                <option value="T">T</option>
+                <option value="Tdg">T†</option>
+                <option value="SX">√X</option>
+                <option value="SXdg">√X†</option>
+            </optgroup>
+            <optgroup label="Custom-angle rotations">
+                <option value="RX">Rx(θ)</option>
+                <option value="RY">Ry(θ)</option>
+                <option value="RZ">Rz(θ)</option>
+            </optgroup>
+        </select>
+        <button onclick="applySelectedGate()">Apply</button>
+    </div>
+
+    <div class="section-title">Custom rotation angle</div>
+    <div class="slider-box">
+        <div class="slider-header">
+            <span>Angle (θ):</span>
+            <strong id="angle-val" style="color:#38bdf8;">90° (π/2)</strong>
+        </div>
+        <input type="range" id="theta-slider" min="-360" max="360" step="15" value="90" oninput="updateAngleLabel()">
+    </div>
+
+    <button class="reset-btn" onclick="resetQubit()">Reset State to |0⟩</button>
+
+    <div id="telemetry">
+        <div><strong>State:</strong> <span id="state-label">|0⟩ (+Z)</span></div>
+        <div><strong>Coords (x,y,z):</strong> <span id="coords-label">(0.00, 0.00, 1.00)</span></div>
+        <div><strong>Angles (θ, φ):</strong> <span id="angles-label">0.0°, 0.0°</span></div>
+        <div><strong>Last Gate:</strong> <span id="action-label">None</span></div>
+    </div>
+    </div>
+</div>
+
+<div class="legend">
+    <div><span class="dot" style="background:#facc15;"></span>Qubit State Vector |ψ⟩</div>
+    <div><span class="dot" style="background:#22d3ee;"></span>Active Rotation Axis</div>
+    <div style="margin-top:4px; color:#94a3b8;">Drag to rotate • Scroll to zoom</div>
+</div>
+
+<script>
+    if (!window.THREE || !THREE.OrbitControls) {
+        document.body.innerHTML = '<p style="margin:24px;color:#fca5a5;font:16px system-ui">The 3D libraries could not be loaded. Check the browser console and confirm the Three.js scripts are available.</p>';
+        throw new Error('Three.js or OrbitControls failed to load');
+    }
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(2.9, 2.1, 3.1);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    function resizeScene() {
+        const width = Math.max(1, window.innerWidth);
+        const height = Math.max(1, window.innerHeight);
+        renderer.setSize(width, height);
+        renderer.domElement.style.left = '0px';
+        renderer.domElement.style.top = '0px';
+        camera.aspect = width / height;
+        camera.updateProjectionMatrix();
+    }
+    resizeScene();
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.enablePan = false;
+    controls.minDistance = 2.0;
+    controls.maxDistance = 8.0;
+
+    const sphereGroup = new THREE.Group();
+    scene.add(sphereGroup);
+
+    const sphereMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 48, 48),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.09, depthWrite: false })
+    );
+    sphereGroup.add(sphereMesh);
+
+    const wireMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(1.001, 24, 24),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.12 })
+    );
+    sphereGroup.add(wireMesh);
+
+    function addRing(rotX, rotY, color) {
+        const ringGeo = new THREE.RingGeometry(0.998, 1.003, 64);
+        const ringMat = new THREE.MeshBasicMaterial({ color: color, side: THREE.DoubleSide, transparent: true, opacity: 0.35 });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.rotation.x = rotX;
+        ring.rotation.y = rotY;
+        sphereGroup.add(ring);
+    }
+    addRing(Math.PI / 2, 0, 0x38bdf8);
+    addRing(0, 0, 0x64748b);
+    addRing(0, Math.PI / 2, 0x64748b);
+
+    function qToThree(qx, qy, qz) {
+        return new THREE.Vector3(qx, qz, -qy);
+    }
+    function threeToQ(vec) {
+        return { x: vec.x, y: -vec.z, z: vec.y };
+    }
+
+    function buildAxis(qDir, color) {
+        const dir = qToThree(qDir.x, qDir.y, qDir.z).normalize();
+        const origin = new THREE.Vector3(0, 0, 0);
+        scene.add(new THREE.ArrowHelper(dir, origin, 1.32, color, 0.09, 0.05));
+        scene.add(new THREE.ArrowHelper(dir.clone().negate(), origin, 1.32, color, 0.05, 0.03));
+    }
+
+    buildAxis({ x: 1, y: 0, z: 0 }, 0xf87171);
+    buildAxis({ x: 0, y: 1, z: 0 }, 0x4ade80);
+    buildAxis({ x: 0, y: 0, z: 1 }, 0x60a5fa);
+
+    function createLabel(text, qPos, color) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 128;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = color;
+        ctx.font = 'bold 34px Segoe UI, Arial';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, 128, 64);
+
+        const tex = new THREE.CanvasTexture(canvas);
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+        sprite.position.copy(qToThree(qPos.x, qPos.y, qPos.z));
+        sprite.scale.set(0.75, 0.375, 1);
+        scene.add(sprite);
+    }
+
+    createLabel('|0⟩ (+Z)',  { x: 0, y: 0, z: 1.48 }, '#93c5fd');
+createLabel('|1⟩ (-Z)',  { x: 0, y: 0, z: -1.48 }, '#93c5fd');
+createLabel('|+⟩ (+X)',  { x: 1.52, y: 0, z: 0 }, '#fca5a5');
+createLabel('|-⟩ (-X)',  { x: -1.52, y: 0, z: 0 }, '#fca5a5');
+createLabel('|+i⟩ (+Y)', { x: 0, y: 1.52, z: 0 }, '#86efac');
+createLabel('|-i⟩ (-Y)', { x: 0, y: -1.52, z: 0 }, '#86efac');
+let currentThreeVec = qToThree(0, 0, 1);
+const stateArrow = new THREE.ArrowHelper(currentThreeVec, new THREE.Vector3(0, 0, 0), 1.0, 0xfacc15, 0.14, 0.08);
+scene.add(stateArrow);
+const rotAxisGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -1.4, 0), new THREE.Vector3(0, 1.4, 0)]);
+const rotAxisMat = new THREE.LineDashedMaterial({ color: 0x22d3ee, dashSize: 0.08, gapSize: 0.05 });
+const rotAxisLine = new THREE.Line(rotAxisGeo, rotAxisMat);
+rotAxisLine.visible = false;
+scene.add(rotAxisLine);
+const maxTrailPoints = 100;
+const trailGeo = new THREE.BufferGeometry();
+const trailPositions = new Float32Array(maxTrailPoints * 3);
+trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
+const trailLine = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.6 }));
+trailLine.visible = false;
+scene.add(trailLine);
+let isAnimating = false;
+let animAxis = new THREE.Vector3();
+let animAngle = 0;
+let animProgress = 0;
+let startVec = new THREE.Vector3();
+let trailCount = 0;
+const GATES = {
+'X':    { qAxis: { x: 1, y: 0, z: 0 }, angle: Math.PI,      desc: 'X (180° around X)' },
+'Y':    { qAxis: { x: 0, y: 1, z: 0 }, angle: Math.PI,      desc: 'Y (180° around Y)' },
+'Z':    { qAxis: { x: 0, y: 0, z: 1 }, angle: Math.PI,      desc: 'Z (180° around Z)' },
+'H':    { qAxis: { x: 1, y: 0, z: 1 }, angle: Math.PI,      desc: 'H (180° around X+Z 45°)' },
+'S':    { qAxis: { x: 0, y: 0, z: 1 }, angle: Math.PI / 2,  desc: 'S (+90° around Z)' },
+'Sdg':  { qAxis: { x: 0, y: 0, z: 1 }, angle: -Math.PI / 2, desc: 'S† (-90° around Z)' },
+'T':    { qAxis: { x: 0, y: 0, z: 1 }, angle: Math.PI / 4,  desc: 'T (+45° around Z)' },
+'Tdg':  { qAxis: { x: 0, y: 0, z: 1 }, angle: -Math.PI / 4, desc: 'T† (-45° around Z)' },
+'SX':   { qAxis: { x: 1, y: 0, z: 0 }, angle: Math.PI / 2,  desc: '√X (+90° around X)' },
+'SXdg': { qAxis: { x: 1, y: 0, z: 0 }, angle: -Math.PI / 2, desc: '√X† (-90° around X)' }
+};
+function setButtonsDisabled(disabled) {
+document.querySelectorAll('#panel-content button').forEach(btn => btn.disabled = disabled);
+}
+function togglePanel() {
+const panel = document.getElementById('ui-panel');
+const button = document.getElementById('panel-toggle');
+const collapsed = panel.classList.toggle('collapsed');
+button.textContent = collapsed ? '+' : '−';
+button.setAttribute('aria-expanded', String(!collapsed));
+}
+function startRotation(qAxis, angleRad, description) {
+if (isAnimating) return;
+if (Math.abs(angleRad) < 1e-5) return;
+animAxis = qToThree(qAxis.x, qAxis.y, qAxis.z).normalize();
+animAngle = angleRad;
+animProgress = 0;
+startVec = currentThreeVec.clone().normalize();
+isAnimating = true;
+setButtonsDisabled(true);
+const p1 = animAxis.clone().multiplyScalar(-1.42);
+const p2 = animAxis.clone().multiplyScalar(1.42);
+rotAxisLine.geometry.setFromPoints([p1, p2]);
+rotAxisLine.computeLineDistances();
+rotAxisLine.visible = true;
+trailCount = 0;
+trailLine.visible = true;
+trailGeo.setDrawRange(0, 0);
+document.getElementById('action-label').textContent = description;
+}
+function triggerGate(gateKey) {
+const g = GATES[gateKey];
+if (g) startRotation(g.qAxis, g.angle, g.desc);
+}
+function applySelectedGate() {
+const selected = document.getElementById('gate-select').value;
+if (selected === 'RX' || selected === 'RY' || selected === 'RZ') {
+triggerCustomRotation(selected);
+} else {
+triggerGate(selected);
+}
+}
+function triggerCustomRotation(type) {
+const deg = parseFloat(document.getElementById('theta-slider').value);
+const rad = (deg * Math.PI) / 180;
+if (type === 'RX') startRotation({ x: 1, y: 0, z: 0 }, rad, `Rx(${deg}°)`);
+if (type === 'RY') startRotation({ x: 0, y: 1, z: 0 }, rad, `Ry(${deg}°)`);
+if (type === 'RZ') startRotation({ x: 0, y: 0, z: 1 }, rad, `Rz(${deg}°)`);
+}
+function updateAngleLabel() {
+const deg = parseInt(document.getElementById('theta-slider').value, 10);
+const piRatio = (deg / 180).toFixed(2);
+document.getElementById('angle-val').textContent = `${deg}° (${piRatio}π)`;
+}
+function resetQubit() {
+if (isAnimating) return;
+currentThreeVec = qToThree(0, 0, 1);
+stateArrow.setDirection(currentThreeVec);
+rotAxisLine.visible = false;
+trailLine.visible = false;
+document.getElementById('action-label').textContent = 'Reset to |0⟩';
+updateTelemetry();
+}
+function cleanZero(n) {
+return Math.abs(n) < 1e-4 ? 0 : n;
+}
+function updateTelemetry() {
+const q = threeToQ(currentThreeVec.clone().normalize());
+const x = cleanZero(q.x);
+const y = cleanZero(q.y);
+const z = cleanZero(q.z);
+let label = 'Superposition State';
+const eps = 0.03;
+if (Math.hypot(x, y, z - 1) < eps) label = '|0⟩ (+Z)';
+else if (Math.hypot(x, y, z + 1) < eps) label = '|1⟩ (-Z)';
+else if (Math.hypot(x - 1, y, z) < eps) label = '|+⟩ (+X)';
+else if (Math.hypot(x + 1, y, z) < eps) label = '|-⟩ (-X)';
+else if (Math.hypot(x, y - 1, z) < eps) label = '|+i⟩ (+Y)';
+else if (Math.hypot(x, y + 1, z) < eps) label = '|-i⟩ (-Y)';
+const clampedZ = Math.max(-1, Math.min(1, z));
+const thetaDeg = (Math.acos(clampedZ) * 180) / Math.PI;
+let phiDeg = (Math.atan2(y, x) * 180) / Math.PI;
+if (Math.abs(x) < 1e-3 && Math.abs(y) < 1e-3) phiDeg = 0;
+document.getElementById('state-label').textContent = label;
+document.getElementById('coords-label').textContent = `(${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`;
+document.getElementById('angles-label').textContent = `θ=${thetaDeg.toFixed(1)}°, φ=${phiDeg.toFixed(1)}°`;
+}
+function animate() {
+requestAnimationFrame(animate);
+if (isAnimating) {
+animProgress += 0.025;
+if (animProgress >= 1) {
+animProgress = 1;
+isAnimating = false;
+setButtonsDisabled(false);
+}
+const ease = animProgress < 0.5
+? 4 * animProgress * animProgress * animProgress
+: 1 - Math.pow(-2 * animProgress + 2, 3) / 2;
+currentThreeVec = startVec.clone().applyAxisAngle(animAxis, animAngle * ease).normalize();
+stateArrow.setDirection(currentThreeVec);
+if (trailCount < maxTrailPoints) {
+const posArr = trailGeo.attributes.position.array;
+posArr[trailCount * 3]     = currentThreeVec.x;
+posArr[trailCount * 3 + 1] = currentThreeVec.y;
+posArr[trailCount * 3 + 2] = currentThreeVec.z;
+trailCount++;
+trailGeo.attributes.position.needsUpdate = true;
+trailGeo.setDrawRange(0, trailCount);
+}
+updateTelemetry();
+}
+controls.update();
+renderer.render(scene, camera);
+}
+window.addEventListener('resize', resizeScene);
+updateTelemetry();
+animate();
+</script>
+</body>
+</html>

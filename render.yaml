@@ -1,0 +1,74 @@
+# Render Blueprint for QubitLab (Single-Container Production Web Service)
+#
+# Hosting Notes:
+# - Default `plan: free` enables zero-cost public deployment & evaluation.
+#   Wait notice: Render's Free tier uses an ephemeral filesystem (SQLite resets on
+#   redeploy or spin-down).
+# - For durable SQLite persistence on Render, switch `plan: starter` ($7/mo) and
+#   uncomment the `disk:` + `/var/data` DATABASE_URL / AGENT_CHECKPOINT_DB_PATH lines,
+#   or supply a free external managed PostgreSQL URL (Neon/Supabase) in DATABASE_URL.
+
+services:
+  - type: web
+    name: qubitlab
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health/ready
+    autoDeploy: true
+    # disk:
+    #   name: qubitlab-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: LOG_JSON
+        value: "true"
+      - key: FRONTEND_DIST_DIR
+        value: /app/frontend/dist
+      # For Starter persistent disk, change to sqlite:////var/data/qubitlab.db
+      - key: DATABASE_URL
+        value: sqlite:///./data/qubitlab.db
+      - key: DB_BACKUP_DIR
+        value: ./data/backups
+      - key: DB_BACKUP_RETENTION
+        value: "5"
+      - key: AGENT_CHECKPOINT_DB_PATH
+        value: ./data/qubitlab.db
+      # Replace with your Render public URL once provisioned
+      - key: CORS_ORIGINS
+        value: https://qubitlab.onrender.com
+      - key: LLM_PROVIDER
+        value: groq
+      - key: LLM_MODEL
+        value: qwen/qwen3.8-27b
+      - key: LLM_REQUEST_TIMEOUT_SECONDS
+        value: "25.0"
+      - key: GROQ_API_KEY
+        sync: false
+      - key: WATSONX_API_KEY
+        sync: false
+      - key: WATSONX_PROJECT_ID
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: AGENT_ENABLED
+        value: "true"
+      - key: MAX_CIRCUIT_QUBITS
+        value: "12"
+      - key: MAX_CIRCUIT_GATES
+        value: "500"
+      - key: MAX_SIMULATION_MEMORY_MB
+        value: "64"
+      - key: MAX_SIMULATION_SHOTS
+        value: "20000"
+      - key: MAX_CONCURRENT_SIMULATIONS
+        value: "4"
+      - key: SIMULATION_TIMEOUT_SECONDS
+        value: "15.0"

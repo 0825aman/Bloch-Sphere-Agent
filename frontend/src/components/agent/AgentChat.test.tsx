@@ -1,0 +1,168 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import AgentChat from './AgentChat'
+import ToolCallCard from './ToolCallCard'
+import SettingsPanel from '../settings/SettingsPanel'
+import { useCircuitStore } from '../../store/circuitStore'
+import { useAgentStore } from '../../store/agentStore'
+import { useSettingsStore } from '../../store/settingsStore'
+import * as agentApi from '../../api/agentApi'
+import type { Circuit } from '../../types/circuit'
+
+const MOCK_CIRCUIT: Circuit = {
+  circuit_id: 'c-123',
+  project_id: 'p-1',
+  name: 'Bell State',
+  version: 3,
+  created_at: '2026-12-02T00:00:00Z',
+  updated_at: '2026-12-02T00:00:00Z',
+  num_qubits: 2,
+  qubits: [
+    { id: 'q0', index: 0, label: 'q[0]', initial_state: '|0>' },
+    { id: 'q1', index: 1, label: 'q[1]', initial_state: '|0>' },
+  ],
+  gates: [],
+  measurements: [],
+  metadata: { author: 'user', tags: [], description: '' },
+}
+
+describe('Phase 4 AgentChat & SettingsPanel', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    useCircuitStore.setState({ circuit: MOCK_CIRCUIT, validationIssues: [] })
+    useAgentStore.getState().reset()
+    useSettingsStore.setState({
+      settings: {
+        llm_provider: 'groq',
+        llm_model: 'qwen/qwen3.8-27b',
+        agent_enabled: true,
+        auto_simulate_threshold: 5,
+        simulation_debounce_ms: 500,
+        configured_providers: ['groq'],
+        max_requests_per_user_per_hour: 10,
+        max_requests_per_day_global: 50,
+      },
+      healthCheck: null,
+      isLoadingSettings: false,
+      isCheckingHealth: false,
+      error: null,
+    })
+  })
+
+  it('loads history and sends a message with tool call display', async () => {
+    vi.spyOn(agentApi, 'getAgentHistory').mockResolvedValue({
+      circuit_id: 'c-123',
+      thread_id: 'circuit_c-123',
+      messages: [],
+    })
+    vi.spyOn(agentApi, 'sendAgentMessage').mockResolvedValue({
+      thread_id: 'circuit_c-123',
+      circuit_id: 'c-123',
+      circuit_version: 3,
+      response: 'This circuit prepares a Bell state.',
+      tool_calls: [
+        {
+          tool_name: 'inspect_circuit',
+          input_summary: 'circuit_id=c-123',
+          output_summary: '2 qubits, 2 gates',
+          tool_input: { circuit_id: 'c-123' },
+          tool_output: { num_qubits: 2, num_gates: 2 },
+          status: 'success',
+        },
+      ],
+      tokens_used: 180,
+      provider: 'groq',
+      model: 'qwen/qwen3.8-27b',
+      latency_ms: 210,
+      simulation_triggered: false,
+    })
+
+    render(<AgentChat />)
+
+    const input = await screen.findByLabelText('Ask AI agent')
+    fireEvent.change(input, { target: { value: 'What does my circuit do?' } })
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('This circuit prepares a Bell state.')).toBeInTheDocument()
+    })
+    expect(screen.getByText('inspect_circuit')).toBeInTheDocument()
+  })
+
+  it('displays graceful quota message on 429 error', async () => {
+    vi.spyOn(agentApi, 'getAgentHistory').mockResolvedValue({
+      circuit_id: 'c-123',
+      thread_id: 'circuit_c-123',
+      messages: [],
+    })
+    vi.spyOn(agentApi, 'sendAgentMessage').mockRejectedValue(
+      new agentApi.AgentApiError(
+        'AI assistance is temporarily unavailable. The request quota has been reached.',
+        429,
+        'user_rate_limit_exceeded',
+      ),
+    )
+
+    render(<AgentChat />)
+
+    const input = await screen.findByLabelText('Ask AI agent')
+    fireEvent.change(input, { target: { value: 'Hello' } })
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/request quota has been reached/i)
+  })
+
+  it('toggles ToolCallCard details on click', () => {
+    render(
+      <ToolCallCard
+        message={{
+          id: 't1',
+          role: 'tool',
+          content: '2 qubits, 2 gates',
+          tool_name: 'inspect_circuit',
+          tool_input: { circuit_id: 'c-123' },
+          tool_output: { num_qubits: 2 },
+          created_at: '2026-12-02T00:00:00Z',
+        }}
+      />,
+    )
+
+    expect(screen.queryByText('Input')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button'))
+    expect(screen.getByText('Input')).toBeInTheDocument()
+    expect(screen.getByText('Output')).toBeInTheDocument()
+  })
+
+  it('renders read-only SettingsPanel without API key fields and runs health check', async () => {
+    vi.spyOn(agentApi, 'getPublicSettings').mockResolvedValue({
+      llm_provider: 'groq',
+      llm_model: 'qwen/qwen3.8-27b',
+      agent_enabled: true,
+      auto_simulate_threshold: 5,
+      simulation_debounce_ms: 500,
+      configured_providers: ['groq'],
+      max_requests_per_user_per_hour: 10,
+      max_requests_per_day_global: 50,
+    })
+    vi.spyOn(agentApi, 'checkLLMHealth').mockResolvedValue({
+      provider: 'groq',
+      reachable: true,
+      model: 'qwen/qwen3.8-27b',
+      latency_ms: 145,
+      message: 'Groq API is reachable.',
+    })
+
+    render(<SettingsPanel isOpen={true} onClose={() => {}} />)
+
+    expect(await screen.findByText('groq')).toBeInTheDocument()
+    expect(screen.getByText('qwen/qwen3.8-27b')).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText(/api key/i)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /check connection/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/145 ms/i)).toBeInTheDocument()
+    })
+    expect(screen.getByText(/Groq API is reachable/i)).toBeInTheDocument()
+  })
+})
