@@ -7,7 +7,8 @@ import { useState, useEffect } from 'react'
 import { useUIStore } from '../../store/uiStore'
 import { useCircuitStore } from '../../store/circuitStore'
 import { useSettingsStore } from '../../store/settingsStore'
-import * as circuitApi from '../../api/circuitApi'
+import { docsUrl, resolvedApiOrigin } from '../../api/base'
+import { launchStarterTemplate } from '../../utils/starterLauncher'
 import {
   CATEGORY_INFO,
   PLATFORM_RESOURCES,
@@ -34,6 +35,28 @@ export default function HomeView() {
 
   const [launchingId, setLaunchingId] = useState<string | null>(null)
   const [launchError, setLaunchError] = useState<string | null>(null)
+  const [copiedCurl, setCopiedCurl] = useState(false)
+
+  const apiOrigin = resolvedApiOrigin()
+  const curlQuickstart = `curl -X POST ${apiOrigin}/api/v1/circuit \\
+  -H "Content-Type: application/json" \\
+  -d '{"name":"Bell Pair","num_qubits":2}'
+
+curl -X POST ${apiOrigin}/api/v1/simulation/run \\
+  -H "Content-Type: application/json" \\
+  -d '{"circuit_id":"<CIRCUIT_ID>"}'
+
+curl -X POST ${apiOrigin}/api/v1/agent/chat \\
+  -H "Content-Type: application/json" \\
+  -d '{"circuit_id":"<CIRCUIT_ID>","message":"Verify entanglement"}'`
+
+  const handleCopyCurl = () => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(curlQuickstart).catch(() => {})
+    }
+    setCopiedCurl(true)
+    setTimeout(() => setCopiedCurl(false), 1500)
+  }
 
   useEffect(() => {
     if (!settings) {
@@ -45,25 +68,11 @@ export default function HomeView() {
     setLaunchingId(template.id)
     setLaunchError(null)
     try {
-      const created = await circuitApi.createCircuit(template.name, template.numQubits)
-      let current = created
-      for (const spec of template.gates) {
-        const targetQubit = current.qubits[spec.target_index]
-        const controlQubit =
-          spec.control_index !== undefined ? current.qubits[spec.control_index] : undefined
-        if (!targetQubit) continue
-        current = await circuitApi.addGate(current.circuit_id, {
-          gate_type: spec.gate_type,
-          target_qubit_id: targetQubit.id,
-          step: spec.step,
-          control_qubit_id: controlQubit?.id,
-          parameters: spec.parameters,
-          circuit_version: current.version,
-        })
-      }
-      await loadCircuit(current.circuit_id)
-      setActiveCircuit(current.circuit_id)
-      setActiveView('composer')
+      await launchStarterTemplate(template, {
+        loadCircuit,
+        setActiveCircuit,
+        setActiveView,
+      })
     } catch (err) {
       setLaunchError(err instanceof Error ? err.message : 'Unable to create starter circuit')
     } finally {
@@ -223,22 +232,28 @@ export default function HomeView() {
                 <div className="text-xs font-semibold uppercase tracking-wider text-ql-text-muted">
                   Compute &amp; Assistant Runtime
                 </div>
-                <h3 className="text-lg font-medium text-ql-text">Local Qiskit Aer Engine</h3>
+                <h3 className="text-lg font-medium text-ql-text">Quantum &amp; Agentic AI Runtime</h3>
                 <div className="text-xs font-mono space-y-1 text-ql-text-muted pt-1">
-                  <div className="flex justify-between">
+                  <div className="flex justify-between gap-2">
                     <span>Simulator</span>
-                    <span className="text-ql-text font-medium">Statevector / Shots</span>
+                    <span className="text-ql-text font-medium">Qiskit Statevector / Aer</span>
                   </div>
-                  <div className="flex justify-between">
+                  <div className="flex justify-between gap-2">
                     <span>Auto-Simulate</span>
                     <span className="text-ql-text font-medium">
                       ≤ {settings?.auto_simulate_threshold ?? 5} qubits
                     </span>
                   </div>
-                  <div className="flex justify-between">
+                  <div className="flex justify-between gap-2">
                     <span>AI Gateway</span>
-                    <span className="text-ql-text font-medium">
+                    <span className="text-ql-text font-medium truncate">
                       {settings ? `${settings.llm_provider} · ${settings.llm_model}` : 'Backend Managed'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span>Agent Guardrails</span>
+                    <span className="text-ql-text font-medium">
+                      {settings?.agent_enabled === false ? 'Fallback Mode (Sim Active)' : '20 Tools · HITL Approval'}
                     </span>
                   </div>
                 </div>
@@ -253,13 +268,19 @@ export default function HomeView() {
             </div>
           </div>
 
-          {/* ── 3. Filtered Resource Cards Grid (3 cols desktop / 2 tablet / 1 mobile) ── */}
+          {/* ── 3. Filtered Resource Cards Grid (balanced 2x2 when 4 items, 3 cols otherwise) ── */}
           {filteredResources.length === 0 ? (
             <div className="resource-card text-sm text-ql-text-muted">
               No resources matched “{resourceSearch}”. Try clearing the filter or browsing another domain.
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div
+              className={
+                filteredResources.length === 2 || filteredResources.length === 4
+                  ? 'grid grid-cols-1 md:grid-cols-2 gap-6'
+                  : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6'
+              }
+            >
               {filteredResources.map((item) => {
                 const isLaunching = item.starterId && launchingId === item.starterId
                 return (
@@ -330,35 +351,46 @@ export default function HomeView() {
           <div className="lg:col-span-5 space-y-4">
             <h2 className="text-xl font-normal text-ql-text">Developer Quickstart</h2>
             <div className="resource-card space-y-3 bg-ql-surface">
-              <p className="text-sm text-ql-text-muted leading-relaxed">
-                Interact programmatically with QubitLab’s FastAPI backend to create versioned circuits
-                and trigger Qiskit Aer statevector runs.
-              </p>
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-sm text-ql-text-muted leading-relaxed">
+                  Create circuits, execute Qiskit statevector runs, and query the tool-grounded LangGraph agent via REST.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleCopyCurl}
+                  className="px-2.5 py-1 rounded border border-ql-border bg-ql-bg text-[11px] font-medium text-ql-text hover:border-ql-accent shrink-0"
+                >
+                  {copiedCurl ? 'Copied ✓' : 'Copy'}
+                </button>
+              </div>
               <pre className="p-3 rounded bg-ql-bg border border-ql-border text-xs font-mono text-ql-text overflow-x-auto leading-relaxed">
-{`curl -X POST http://localhost:8000/api/v1/circuit \\
-  -H "Content-Type: application/json" \\
-  -d '{"name":"Bell Pair","num_qubits":2}'
-
-curl -X POST http://localhost:8000/api/v1/simulation/run \\
-  -H "Content-Type: application/json" \\
-  -d '{"circuit_id":"<CIRCUIT_ID>"}'`}
+                {curlQuickstart}
               </pre>
-              <div className="flex items-center justify-between pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <a
-                  href="http://localhost:8000/docs"
+                  href={docsUrl()}
                   target="_blank"
                   rel="noreferrer"
                   className="text-xs font-semibold text-ql-accent hover:underline"
                 >
                   Interactive Swagger UI (/docs) ↗
                 </a>
-                <button
-                  type="button"
-                  onClick={() => setActiveView('composer')}
-                  className="nav-btn text-xs"
-                >
-                  Open Composer
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('learn')}
+                    className="text-xs font-medium text-ql-text-muted hover:text-ql-accent"
+                  >
+                    API Reference →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('composer')}
+                    className="nav-btn text-xs"
+                  >
+                    Open Composer
+                  </button>
+                </div>
               </div>
             </div>
           </div>

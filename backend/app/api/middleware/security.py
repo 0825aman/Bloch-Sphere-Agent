@@ -66,21 +66,36 @@ class SlidingWindowRateLimiter:
 http_rate_limiter = SlidingWindowRateLimiter(window_seconds=60)
 
 
-def _security_headers() -> list[tuple[bytes, bytes]]:
+_DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc"})
+
+_STRICT_CSP = (
+    b"default-src 'self'; script-src 'self'; "
+    b"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    b"font-src 'self' data: https://fonts.gstatic.com; "
+    b"img-src 'self' data: blob:; connect-src 'self' ws: wss:; worker-src 'self' blob:; "
+    b"frame-ancestors 'none'"
+)
+
+_DOCS_CSP = (
+    b"default-src 'self'; "
+    b"script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    b"style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
+    b"font-src 'self' data: https://fonts.gstatic.com; "
+    b"img-src 'self' data: blob: https://fastapi.tiangolo.com https://cdn.jsdelivr.net; "
+    b"connect-src 'self'; worker-src 'self' blob:; "
+    b"frame-ancestors 'none'"
+)
+
+
+def _security_headers(path: str = "/") -> list[tuple[bytes, bytes]]:
+    csp = _DOCS_CSP if path in _DOCS_PATHS else _STRICT_CSP
     headers: list[tuple[bytes, bytes]] = [
         (b"x-content-type-options", b"nosniff"),
         (b"x-frame-options", b"DENY"),
         (b"referrer-policy", b"strict-origin-when-cross-origin"),
         (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
         (b"x-xss-protection", b"0"),
-        (
-            b"content-security-policy",
-            b"default-src 'self'; script-src 'self'; "
-            b"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-            b"font-src 'self' data: https://fonts.gstatic.com; "
-            b"img-src 'self' data: blob:; connect-src 'self' ws: wss:; worker-src 'self' blob:; "
-            b"frame-ancestors 'none'",
-        ),
+        (b"content-security-policy", csp),
     ]
     if settings.is_production:
         headers.append(
@@ -201,7 +216,7 @@ class SecurityAndObservabilityMiddleware:
                 hdrs = list(message.get("headers", []))
                 existing_names = {k.lower() for k, _ in hdrs}
                 for name, val in [
-                    *_security_headers(),
+                    *_security_headers(path),
                     (b"x-request-id", request_id.encode("ascii")),
                     (b"x-response-time-ms", f"{dur_ms:.2f}".encode("ascii")),
                 ]:

@@ -170,3 +170,22 @@ def test_readiness_returns_503_when_database_unavailable_and_json_logging(monkey
     # Restore non-JSON dev logger for remaining tests
     monkeypatch.setattr(settings, "log_json", False)
     configure_logging(settings)
+
+
+def test_docs_routes_allow_swagger_assets_while_preserving_strict_csp():
+    with TestClient(app) as client:
+        strict_res = client.get("/health/live")
+        strict_csp = strict_res.headers["content-security-policy"]
+        assert "script-src 'self';" in strict_csp
+        assert "cdn.jsdelivr.net" not in strict_csp
+
+        docs_res = client.get("/docs")
+        assert docs_res.status_code == 200
+        assert "SwaggerUIBundle" in docs_res.text
+        docs_csp = docs_res.headers["content-security-policy"]
+        assert "https://cdn.jsdelivr.net" in docs_csp
+        assert "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net;" in docs_csp
+
+        redoc_res = client.get("/redoc")
+        assert redoc_res.status_code == 200
+        assert "https://cdn.jsdelivr.net" in redoc_res.headers["content-security-policy"]

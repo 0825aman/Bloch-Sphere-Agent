@@ -20,6 +20,7 @@ class Settings(BaseSettings):
 
     # Runtime Environment & Security (Phase 6)
     environment: str = "development"  # development | production | test
+    enable_api_docs: bool = True
     cookie_secure: bool = False
     session_ttl_hours: int = 168
     max_request_body_bytes: int = 1_048_576

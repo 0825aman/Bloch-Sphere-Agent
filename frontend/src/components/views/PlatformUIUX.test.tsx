@@ -1,24 +1,30 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import TopNav from '../layout/TopNav'
 import HomeView from './HomeView'
+import LearnDocsView from './LearnDocsView'
 import CategorySelector from './CategorySelector'
 import SettingsPanel from '../settings/SettingsPanel'
+import * as circuitApi from '../../api/circuitApi'
 import { useUIStore } from '../../store/uiStore'
 import { useCircuitStore } from '../../store/circuitStore'
 import { useSettingsStore } from '../../store/settingsStore'
+import type { Circuit } from '../../types/circuit'
 
 describe('Design system UI-UX, themes, and navigation', () => {
   const originalFetchSettings = useSettingsStore.getState().fetchSettings
+  const originalLoadCircuit = useCircuitStore.getState().loadCircuit
 
   afterEach(() => {
     useSettingsStore.setState({ fetchSettings: originalFetchSettings })
+    useCircuitStore.setState({ loadCircuit: originalLoadCircuit })
   })
 
   beforeEach(() => {
     vi.restoreAllMocks()
     useUIStore.setState({
       activeView: 'composer',
+      activeCircuitId: null,
       resourceSearch: '',
       selectedCategory: 'QIS',
       isLeftPanelOpen: true,
@@ -96,5 +102,151 @@ describe('Design system UI-UX, themes, and navigation', () => {
     })
     expect(screen.getByText('Step-by-Step Multi-Qubit Execution')).toBeInTheDocument()
     expect(screen.queryByText('Build and Verify a Bell State')).not.toBeInTheDocument()
+  })
+
+  it('renders multiple interactive tutorials with inline documentation across QIS, Opt, Sim, and ML tabs', () => {
+    render(<LearnDocsView />)
+
+    // Default QIS tab: 3 tutorials with inline documentation and Launch in Composer buttons
+    expect(screen.getByText('Build and Verify a Bell State')).toBeInTheDocument()
+    expect(screen.getByText('Antisymmetric Bell Singlet (|Ψ-⟩)')).toBeInTheDocument()
+    expect(screen.getByText('Superdense Coding Two-Bit Protocol')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Launch in Composer' }).length).toBeGreaterThanOrEqual(3)
+    expect(screen.getAllByText('Circuit Theory & Documentation').length).toBe(3)
+
+    // Toggle inline documentation inside the same tutorial tab
+    const hideButtons = screen.getAllByRole('button', { name: 'Hide Documentation' })
+    fireEvent.click(hideButtons[0])
+    expect(screen.getAllByText('Circuit Theory & Documentation').length).toBe(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Show Documentation' }))
+    expect(screen.getAllByText('Circuit Theory & Documentation').length).toBe(3)
+
+    // Opt tab
+    fireEvent.click(screen.getByRole('tab', { name: /Opt/i }))
+    expect(screen.getByText('Bloch Sphere Rotation Tour (Rx, Ry, Rz)')).toBeInTheDocument()
+    expect(screen.getByText('1-Layer QAOA MaxCut Mixer & Cost')).toBeInTheDocument()
+    expect(screen.getByText('3-Qubit Hardware-Efficient Ansatz')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Launch in Composer' }).length).toBeGreaterThanOrEqual(3)
+
+    // Sim tab
+    fireEvent.click(screen.getByRole('tab', { name: /Sim/i }))
+    expect(screen.getByText('Step-by-Step Multi-Qubit Execution')).toBeInTheDocument()
+    expect(screen.getByText('Qubit Swap via 3-CNOT Decomposition')).toBeInTheDocument()
+    expect(screen.getByText('Non-Clifford T-Gate Entanglement')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Launch in Composer' }).length).toBeGreaterThanOrEqual(3)
+
+    // ML tab
+    fireEvent.click(screen.getByRole('tab', { name: /ML/i }))
+    expect(screen.getByText('Phase & Interference (H → S → H)')).toBeInTheDocument()
+    expect(screen.getByText('Deutsch–Jozsa Balanced Oracle')).toBeInTheDocument()
+    expect(screen.getByText('CZ Phase Kickback & Interference')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Launch in Composer' }).length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('launches a Learn & Docs tutorial circuit into Composer via validated circuit APIs', async () => {
+    const baseCircuit: Circuit = {
+      circuit_id: 'c-singlet',
+      project_id: 'p-default',
+      name: 'Bell Singlet |Ψ-⟩',
+      version: 1,
+      created_at: '2026-12-03T00:00:00Z',
+      updated_at: '2026-12-03T00:00:00Z',
+      num_qubits: 2,
+      qubits: [
+        { id: 'q0', index: 0, label: 'q0', initial_state: '|0>' },
+        { id: 'q1', index: 1, label: 'q1', initial_state: '|0>' },
+      ],
+      gates: [],
+      measurements: [],
+      metadata: { author: 'test', tags: [], description: '' },
+    }
+
+    const createSpy = vi.spyOn(circuitApi, 'createCircuit').mockResolvedValue(baseCircuit)
+    let version = 1
+    const addGateSpy = vi.spyOn(circuitApi, 'addGate').mockImplementation(async () => {
+      version += 1
+      return { ...baseCircuit, version }
+    })
+    const loadCircuitSpy = vi.fn().mockResolvedValue(undefined)
+    useCircuitStore.setState({ loadCircuit: loadCircuitSpy })
+
+    render(<LearnDocsView />)
+
+    // Click "Launch in Composer" on the 2nd QIS tutorial: Antisymmetric Bell Singlet (|Ψ-⟩)
+    const launchButtons = screen.getAllByRole('button', { name: 'Launch in Composer' })
+    fireEvent.click(launchButtons[1])
+
+    await waitFor(() => {
+      expect(useUIStore.getState().activeView).toBe('composer')
+    })
+
+    expect(createSpy).toHaveBeenCalledWith('Bell Singlet |Ψ-⟩', 2)
+    expect(addGateSpy).toHaveBeenCalledTimes(4)
+    expect(addGateSpy).toHaveBeenNthCalledWith(1, 'c-singlet', {
+      gate_type: 'X',
+      target_qubit_id: 'q0',
+      step: 0,
+      control_qubit_id: undefined,
+      parameters: undefined,
+      circuit_version: 1,
+    })
+    expect(addGateSpy).toHaveBeenNthCalledWith(4, 'c-singlet', {
+      gate_type: 'CNOT',
+      target_qubit_id: 'q1',
+      control_qubit_id: 'q0',
+      step: 2,
+      parameters: undefined,
+      circuit_version: 4,
+    })
+    expect(loadCircuitSpy).toHaveBeenCalledWith('c-singlet')
+    expect(useUIStore.getState().activeCircuitId).toBe('c-singlet')
+  })
+
+  it('toggles Show API Examples with endpoint paths and JSON payloads instead of dead Open links', () => {
+    render(<LearnDocsView />)
+
+    expect(screen.queryByRole('button', { name: 'Open →' })).not.toBeInTheDocument()
+    const showBtn = screen.getByRole('button', { name: 'Show API Examples' })
+    expect(showBtn).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(showBtn)
+
+    const hideBtn = screen.getByRole('button', { name: 'Hide API Examples' })
+    expect(hideBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('/api/v1/circuit/{circuit_id}/gates')).toBeInTheDocument()
+    expect(screen.getByText(/"gate_type": "CNOT"/)).toBeInTheDocument()
+
+    fireEvent.click(hideBtn)
+    expect(screen.queryByText('/api/v1/circuit/{circuit_id}/gates')).not.toBeInTheDocument()
+
+    // Check Sim API Reference card as well
+    fireEvent.click(screen.getByRole('tab', { name: /Sim/i }))
+    expect(screen.queryByRole('button', { name: 'Open →' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show API Examples' }))
+    expect(screen.getByText('/api/v1/simulation/run')).toBeInTheDocument()
+    expect(screen.getByText('/api/v1/simulation/ws/{circuit_id}')).toBeInTheDocument()
+    expect(screen.getByText(/"simulator_backend": "qiskit_statevector"/)).toBeInTheDocument()
+
+    // Check ML LangGraph Agent Inspector also provides Show API Examples alongside Launch in Composer
+    fireEvent.click(screen.getByRole('tab', { name: /ML/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show API Examples' }))
+    expect(screen.getByText('/api/v1/agent/chat')).toBeInTheDocument()
+    expect(screen.getByText('/api/v1/agent/approvals/{approval_id}/approve')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Launch in Composer' }).length).toBeGreaterThanOrEqual(4)
+  })
+
+  it('displays hybrid Quantum & AI runtime telemetry and copyable Developer Quickstart on HomeView', () => {
+    render(<HomeView />)
+
+    expect(screen.getByText('Quantum & Agentic AI Runtime')).toBeInTheDocument()
+    expect(screen.getByText('20 Tools · HITL Approval')).toBeInTheDocument()
+    expect(screen.getByText(/api\/v1\/agent\/chat/)).toBeInTheDocument()
+
+    const copyBtn = screen.getByRole('button', { name: 'Copy' })
+    fireEvent.click(copyBtn)
+    expect(screen.getByRole('button', { name: 'Copied ✓' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'API Reference →' }))
+    expect(useUIStore.getState().activeView).toBe('learn')
   })
 })

@@ -4,6 +4,7 @@
  */
 
 import { useUIStore, type ThemeMode } from '../../store/uiStore'
+import { docsUrl } from '../../api/base'
 
 export default function PlatformFooter() {
   const setActiveView = useUIStore((s) => s.setActiveView)
@@ -65,7 +66,7 @@ export default function PlatformFooter() {
             </li>
             <li>
               <a
-                href="http://localhost:8000/docs"
+                href={docsUrl()}
                 target="_blank"
                 rel="noreferrer"
                 className="text-ql-accent hover:underline"
