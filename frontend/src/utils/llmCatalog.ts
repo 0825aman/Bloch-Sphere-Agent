@@ -1,4 +1,8 @@
-import type { LLMProviderOption, PublicSettings } from '../types/agent'
+import type {
+  LLMProviderOption,
+  PublicSettings,
+  QuantumModelCardProfile,
+} from '../types/agent'
 
 const FALLBACK_CATALOG: LLMProviderOption[] = [
   {
@@ -14,6 +18,21 @@ const FALLBACK_CATALOG: LLMProviderOption[] = [
       { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile' },
       { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant' },
     ],
+    quantum_profile: {
+      runtime_role: 'Primary Cloud Runtime',
+      deployment_scope: 'Cloud LPU API · Ready for multi-user deployment',
+      tool_calling_rating: 'High',
+      tool_calling_note:
+        'Reliably emits parallel add_qubit / add_gate batches and parameterized rotation JSON ({theta, phi, lam}).',
+      math_formatting_rating: 'Strong',
+      math_formatting_note:
+        'Produces aligned Markdown gate-evolution tables, Dirac kets, and LaTeX amplitudes cleanly.',
+      latency_quota_profile: 'Sub-second LPU streaming · Free tier 1K RPD / 200K TPD',
+      best_quantum_tasks:
+        'Interactive Composer circuit synthesis, live gate debugging, and Bell/GHZ walkthroughs.',
+      trust_caveat:
+        '8B instant preset trades depth of multi-qubit entanglement derivations for speed; use 27B–70B presets for multi-step math.',
+    },
   },
   {
     provider: 'openrouter',
@@ -27,6 +46,22 @@ const FALLBACK_CATALOG: LLMProviderOption[] = [
       { id: 'deepseek/deepseek-chat-v3-0324:free', label: 'DeepSeek V3 (Free)' },
       { id: 'openai/gpt-4o-mini', label: 'OpenAI GPT-4o Mini' },
     ],
+    quantum_profile: {
+      runtime_role: 'Deep Reasoning & Math Router',
+      deployment_scope: 'Cloud Multi-Provider Gateway',
+      tool_calling_rating: 'High',
+      tool_calling_note:
+        '70B/72B and GPT-4o Mini presets handle multi-qubit decompositions, swap/CNOT wiring, and parameter edits cleanly.',
+      math_formatting_rating: 'Very Strong',
+      math_formatting_note:
+        'Strongest clarity on QFT phase kickback, interference tables, QAOA ansatz logic, and reduced Bloch states.',
+      latency_quota_profile:
+        'Moderate cloud latency · Upstream limits depend on :free vs paid routes',
+      best_quantum_tasks:
+        '3–12 qubit entanglement diagnosis, Deutsch–Jozsa phase explanations, and circuit verification.',
+      trust_caveat:
+        ':free community tiers may queue or return 429 under load; reasoning <think> blocks are stripped automatically before display.',
+    },
   },
   {
     provider: 'watsonx',
@@ -40,6 +75,21 @@ const FALLBACK_CATALOG: LLMProviderOption[] = [
       { id: 'mistralai/mistral-large', label: 'Mistral Large' },
       { id: 'meta-llama/llama-3-3-70b-instruct', label: 'Llama 3.3 70B Instruct' },
     ],
+    quantum_profile: {
+      runtime_role: 'Enterprise Governed Fallback',
+      deployment_scope: 'IBM Cloud watsonx.ai · Auditable project endpoint',
+      tool_calling_rating: 'Moderate–High',
+      tool_calling_note:
+        'Mistral Large & Llama 3.3 70B handle batch mutations well; Granite models are conservative on complex tool chains.',
+      math_formatting_rating: 'Structured & Conservative',
+      math_formatting_note:
+        'Concise step explanations with low speculation; relies closely on inspect_circuit and Qiskit evidence outputs.',
+      latency_quota_profile: 'Consistent enterprise cloud latency · Governed IBM Cloud quota',
+      best_quantum_tasks:
+        'Enterprise-governed quantum workflows, circuit auditing, and production fallback continuity.',
+      trust_caveat:
+        'Requires both WATSONX_API_KEY and WATSONX_PROJECT_ID; prefer Mistral Large or 70B over 8B Granite for multi-gate synthesis.',
+    },
   },
   {
     provider: 'ollama',
@@ -52,8 +102,44 @@ const FALLBACK_CATALOG: LLMProviderOption[] = [
       { id: 'llama3.1:8b', label: 'Llama 3.1 8B' },
       { id: 'mistral:7b', label: 'Mistral 7B' },
     ],
+    quantum_profile: {
+      runtime_role: 'Local Offline Development Runtime',
+      deployment_scope: 'Localhost only (automatically disabled in production)',
+      tool_calling_rating: 'Basic–Moderate',
+      tool_calling_note:
+        '7B–8B local weights handle single-gate edits and inspections, but may split 3+ qubit batch circuits across turns.',
+      math_formatting_rating: 'Adequate (1–2 Qubits)',
+      math_formatting_note:
+        'Clear on H/X/Y/Z and Bell pairs; more prone to symbolic phase mistakes on deep circuits without tool verification.',
+      latency_quota_profile: 'Hardware-bound (fast on GPU, slower on CPU) · Zero external API quota',
+      best_quantum_tasks:
+        'Offline laptop experiments and air-gapped local testing where prompts stay on your machine.',
+      trust_caveat:
+        'Not deployed to public cloud production; always verify multi-qubit statevector math via Qiskit simulation.',
+    },
   },
 ]
+
+const FALLBACK_BY_PROVIDER = new Map<string, LLMProviderOption>(
+  FALLBACK_CATALOG.map((item) => [item.provider, item]),
+)
+
+export function getQuantumModelProfile(option: LLMProviderOption): QuantumModelCardProfile {
+  return (
+    option.quantum_profile ??
+    FALLBACK_BY_PROVIDER.get(option.provider)?.quantum_profile ?? {
+      runtime_role: 'Configured LLM Runtime',
+      deployment_scope: 'Server-side gateway',
+      tool_calling_rating: 'Standard',
+      tool_calling_note: 'Uses structured LangGraph tools with human approval before circuit edits.',
+      math_formatting_rating: 'Standard',
+      math_formatting_note: 'Formats Markdown and LaTeX outputs grounded in Qiskit statevectors.',
+      latency_quota_profile: 'Depends on upstream provider configuration',
+      best_quantum_tasks: 'Circuit inspection and Qiskit-assisted quantum explanations.',
+      trust_caveat: 'Verify circuit changes via Qiskit simulation and human approval.',
+    }
+  )
+}
 
 /**
  * Returns backend-provided LLM catalog options when present, or derives a matching
@@ -77,6 +163,31 @@ export function resolveProviderOptions(settings: PublicSettings): LLMProviderOpt
       models: hasActive
         ? [{ id: settings.llm_model, label: settings.llm_model }, ...item.models]
         : item.models,
+    }
+  })
+}
+
+/**
+ * Always returns all 4 supported QubitLab LLM providers enriched with live status
+ * and quantum capability model card profiles.
+ */
+export function resolveAllModelCards(settings: PublicSettings): LLMProviderOption[] {
+  const backendMap = new Map<string, LLMProviderOption>(
+    (settings.available_llms ?? []).map((item) => [item.provider, item]),
+  )
+  const configuredSet = new Set(settings.configured_providers ?? [])
+  if (settings.llm_provider) {
+    configuredSet.add(settings.llm_provider)
+  }
+
+  return FALLBACK_CATALOG.map((base) => {
+    const live = backendMap.get(base.provider)
+    return {
+      ...base,
+      ...(live ?? {}),
+      configured: live ? live.configured : configuredSet.has(base.provider),
+      models: live?.models && live.models.length > 0 ? live.models : base.models,
+      quantum_profile: live?.quantum_profile ?? base.quantum_profile,
     }
   })
 }

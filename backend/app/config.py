@@ -3,7 +3,9 @@ QubitLab backend configuration.
 Values are loaded from environment variables / .env file.
 """
 
+from functools import lru_cache
 from pathlib import Path
+import secrets
 from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -38,8 +40,24 @@ class Settings(BaseSettings):
     db_backup_retention: int = 5
 
     # CORS & Static SPA Serving
-    cors_origins: str = "http://localhost:5173,http://localhost:3000"
+    cors_origins: str = "http://localhost:5173,http://localhost:5174,http://localhost:3000"
     frontend_dist_dir: str = ""
+    app_base_url: str = "http://localhost:5174"
+
+    # Authentication, Email Verification & Google OAuth 2.0
+    auth_secret: str = ""
+    verification_code_ttl_minutes: int = 15
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_from_name: str = "QubitLab"
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
 
     @property
     def is_production(self) -> bool:
@@ -90,9 +108,29 @@ class Settings(BaseSettings):
     agent_history_window: int = 8
     agent_checkpoint_db_path: str = "./data/qubitlab.db"
 
+    @property
+    def effective_auth_secret(self) -> str:
+        secret = self.auth_secret.strip()
+        if secret:
+            return secret
+        return _process_fallback_auth_secret()
+
+    @property
+    def google_oauth_enabled(self) -> bool:
+        return bool(self.google_client_id.strip() and self.google_client_secret.strip())
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host.strip() and (self.smtp_from_email.strip() or self.smtp_username.strip()))
+
     # Auto-simulation
     auto_simulate_threshold: int = 5
     simulation_debounce_ms: int = 500
+
+
+@lru_cache(maxsize=1)
+def _process_fallback_auth_secret() -> str:
+    return secrets.token_urlsafe(48)
 
 
 settings = Settings()

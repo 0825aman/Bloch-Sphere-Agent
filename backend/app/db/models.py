@@ -15,15 +15,55 @@ from app.db.database import Base
 # idle | running | completed | failed
 
 
+class UserModel(Base):
+    __tablename__ = "users"
+
+    user_id           = Column(String, primary_key=True)
+    email             = Column(String, nullable=False, unique=True, index=True)
+    full_name         = Column(String, nullable=False)
+    password_hash     = Column(String, nullable=True)
+    auth_provider     = Column(String, nullable=False, default="email")  # email | google | both
+    google_sub        = Column(String, nullable=True, unique=True, index=True)
+    avatar_url        = Column(String, nullable=True)
+    is_email_verified        = Column(Boolean, nullable=False, default=False)
+    verified_at              = Column(DateTime, nullable=True)
+    has_completed_onboarding = Column(Boolean, nullable=False, default=False)
+    created_at               = Column(DateTime, default=func.now(), nullable=False)
+    updated_at               = Column(DateTime, default=func.now(), onupdate=func.now(), nullable=False)
+
+    projects            = relationship("ProjectModel", back_populates="owner_user", cascade="all, delete-orphan")
+    sessions            = relationship("UserSessionModel", back_populates="user", cascade="all, delete-orphan")
+    verification_tokens = relationship("EmailVerificationTokenModel", back_populates="user", cascade="all, delete-orphan")
+
+
+class EmailVerificationTokenModel(Base):
+    __tablename__ = "email_verification_tokens"
+
+    token_id    = Column(String, primary_key=True)
+    user_id     = Column(String, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False, index=True)
+    email       = Column(String, nullable=False, index=True)
+    code_hash   = Column(String, nullable=False)
+    token_hash  = Column(String, nullable=False, unique=True)
+    expires_at  = Column(DateTime, nullable=False)
+    consumed_at = Column(DateTime, nullable=True)
+    attempts    = Column(Integer, nullable=False, default=0)
+    created_at  = Column(DateTime, default=func.now(), nullable=False)
+
+    user = relationship("UserModel", back_populates="verification_tokens")
+
+
 class ProjectModel(Base):
     __tablename__ = "projects"
 
     project_id = Column(String, primary_key=True)
     name = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    owner_user_id = Column(String, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=True, index=True)
     owner_session_id = Column(String, nullable=True, index=True)
     created_at = Column(DateTime, default=func.now(), nullable=False)
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now(), nullable=False)
 
+    owner_user = relationship("UserModel", back_populates="projects")
     circuits = relationship("CircuitModel", back_populates="project", cascade="all, delete-orphan")
 
 
@@ -35,6 +75,7 @@ class CircuitModel(Base):
     name = Column(String, nullable=False)
     version = Column(Integer, nullable=False, default=1)
     circuit_json = Column(JSON, nullable=False)   # Full Circuit Pydantic dict
+    owner_user_id = Column(String, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=True, index=True)
     owner_session_id = Column(String, nullable=True, index=True)
     created_at = Column(DateTime, default=func.now(), nullable=False)
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now(), nullable=False)
@@ -259,12 +300,13 @@ class AgentApprovalRequestModel(Base):
 
 class UserSessionModel(Base):
     """
-    Phase 6 server-side session lifecycle ledger supporting expiration, revocation,
-    and per-session LLM provider/model preferences.
+    Phase 6+ server-side session lifecycle ledger supporting expiration, revocation,
+    authenticated user identity, and per-session LLM provider/model preferences.
     """
     __tablename__ = "user_sessions"
 
     session_id   = Column(String, primary_key=True)
+    user_id      = Column(String, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=True, index=True)
     created_at   = Column(DateTime, default=func.now(), nullable=False)
     expires_at   = Column(DateTime, nullable=False)
     last_seen_at = Column(DateTime, default=func.now(), nullable=False)
@@ -272,3 +314,5 @@ class UserSessionModel(Base):
     user_agent   = Column(String, nullable=True)
     llm_provider = Column(String, nullable=True)
     llm_model    = Column(String, nullable=True)
+
+    user = relationship("UserModel", back_populates="sessions")

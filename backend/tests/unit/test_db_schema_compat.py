@@ -54,3 +54,61 @@ def test_ensure_sqlite_compat_columns_adds_missing_phase3_columns():
             assert rows == []
     finally:
         engine.dispose()
+
+
+def test_ensure_sqlite_compat_columns_adds_and_backfills_user_onboarding():
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE users (
+                        user_id VARCHAR PRIMARY KEY,
+                        email VARCHAR NOT NULL,
+                        full_name VARCHAR NOT NULL,
+                        auth_provider VARCHAR NOT NULL DEFAULT 'email',
+                        is_email_verified BOOLEAN NOT NULL DEFAULT 0,
+                        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO users (user_id, email, full_name, is_email_verified) "
+                    "VALUES ('usr_old', 'old@quantum.dev', 'Old User', 1)"
+                )
+            )
+
+        ensure_sqlite_compat_columns(engine)
+        ensure_sqlite_compat_columns(engine)
+
+        with engine.begin() as conn:
+            cols = {
+                row[1]
+                for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()
+            }
+            assert "has_completed_onboarding" in cols
+
+            old_flag = conn.execute(
+                text("SELECT has_completed_onboarding FROM users WHERE user_id = 'usr_old'")
+            ).scalar_one()
+            assert bool(old_flag) is True
+
+            # Insert new user without specifying has_completed_onboarding -> must default FALSE (0)
+            conn.execute(
+                text(
+                    "INSERT INTO users (user_id, email, full_name, is_email_verified) "
+                    "VALUES ('usr_new', 'new@quantum.dev', 'New User', 1)"
+                )
+            )
+            # Re-running compat helper must preserve new user's FALSE flag
+            ensure_sqlite_compat_columns(engine)
+            new_flag = conn.execute(
+                text("SELECT has_completed_onboarding FROM users WHERE user_id = 'usr_new'")
+            ).scalar_one()
+            assert bool(new_flag) is False
+    finally:
+        engine.dispose()

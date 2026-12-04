@@ -4,9 +4,17 @@
 import { create } from 'zustand'
 import type { GateTypeName } from '../types/circuit'
 
-export type PlatformView = 'composer' | 'home' | 'workloads' | 'learn'
+export type PlatformView = 'composer' | 'home' | 'projects' | 'workloads' | 'learn'
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type ResourceCategory = 'QIS' | 'Opt' | 'Sim' | 'ML'
+export type BottomTab =
+  | 'validation'
+  | 'inspector'
+  | 'agent'
+  | 'activity'
+  | 'trace'
+  | 'history'
+  | 'export'
 
 const THEME_STORAGE_KEY = 'qubitlab.theme'
 
@@ -65,10 +73,13 @@ interface UIState {
   isDraggingGate: boolean
   draggingGateType: GateTypeName | null
 
-  // Panel visibility (Composer view)
+  // Panel visibility & workbench overlays
   isLeftPanelOpen: boolean
   isRightPanelOpen: boolean
   isBottomPanelOpen: boolean
+  activeBottomTab: BottomTab
+  isSettingsOpen: boolean
+  isMobileMenuOpen: boolean
 
   // Actions
   setActiveView: (view: PlatformView) => void
@@ -83,7 +94,12 @@ interface UIState {
   toggleLeftPanel: () => void
   toggleRightPanel: () => void
   toggleBottomPanel: () => void
+  setLeftPanelOpen: (open: boolean) => void
+  setRightPanelOpen: (open: boolean) => void
   setBottomPanelOpen: (open: boolean) => void
+  setActiveBottomTab: (tab: BottomTab) => void
+  setSettingsOpen: (open: boolean) => void
+  setMobileMenuOpen: (open: boolean) => void
 }
 
 const initialThemeMode = readStoredThemeMode()
@@ -105,6 +121,9 @@ export const useUIStore = create<UIState>((set, get) => ({
   isLeftPanelOpen: true,
   isRightPanelOpen: true,
   isBottomPanelOpen: false,
+  activeBottomTab: 'inspector',
+  isSettingsOpen: false,
+  isMobileMenuOpen: false,
 
   setActiveView: (view) => set({ activeView: view }),
   setResourceSearch: (query) => set({ resourceSearch: query }),
@@ -134,5 +153,10 @@ export const useUIStore = create<UIState>((set, get) => ({
   toggleLeftPanel: () => set((s) => ({ isLeftPanelOpen: !s.isLeftPanelOpen })),
   toggleRightPanel: () => set((s) => ({ isRightPanelOpen: !s.isRightPanelOpen })),
   toggleBottomPanel: () => set((s) => ({ isBottomPanelOpen: !s.isBottomPanelOpen })),
+  setLeftPanelOpen: (open) => set({ isLeftPanelOpen: open }),
+  setRightPanelOpen: (open) => set({ isRightPanelOpen: open }),
   setBottomPanelOpen: (open) => set({ isBottomPanelOpen: open }),
+  setActiveBottomTab: (tab) => set({ activeBottomTab: tab }),
+  setSettingsOpen: (open) => set({ isSettingsOpen: open }),
+  setMobileMenuOpen: (open) => set({ isMobileMenuOpen: open }),
 }))

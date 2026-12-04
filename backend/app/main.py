@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.api.middleware.security import SecurityAndObservabilityMiddleware
 from app.api.routers import (
     agent,
+    auth as auth_router,
     circuit,
     export as export_router,
     projects,
@@ -50,6 +51,8 @@ async def lifespan(app: FastAPI):  # type: ignore[type-arg]
             "config.wildcard_cors_ignored_in_production",
             cors_origins=settings.cors_origins_list,
         )
+    if settings.is_production and not settings.auth_secret.strip():
+        logger.warning("config.auth_secret_not_set_using_ephemeral_fallback")
     logger.info(
         "app.startup_complete",
         environment=settings.environment,
@@ -80,6 +83,7 @@ app.add_middleware(
 app.add_middleware(SecurityAndObservabilityMiddleware)
 
 PREFIX = "/api/v1"
+app.include_router(auth_router.router,     prefix=PREFIX)
 app.include_router(simulation.router,      prefix=PREFIX)
 app.include_router(circuit.router,         prefix=PREFIX)
 app.include_router(projects.router,        prefix=PREFIX)

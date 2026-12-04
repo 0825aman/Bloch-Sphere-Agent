@@ -5,6 +5,7 @@
 import { useState } from 'react'
 import { useUIStore } from '../../store/uiStore'
 import { useCircuitStore } from '../../store/circuitStore'
+import { useProjectStore } from '../../store/projectStore'
 import { launchStarterTemplate } from '../../utils/starterLauncher'
 import {
   GATE_REFERENCE_ROWS,
@@ -26,6 +27,8 @@ export default function LearnDocsView() {
   } = useUIStore()
 
   const loadCircuit = useCircuitStore((s) => s.loadCircuit)
+  const activeProjectId = useProjectStore((s) => s.activeProjectId)
+  const refreshActiveProject = useProjectStore((s) => s.refreshActiveProject)
   const [launchingId, setLaunchingId] = useState<string | null>(null)
   const [launchError, setLaunchError] = useState<string | null>(null)
   const [collapsedDocs, setCollapsedDocs] = useState<Record<string, boolean>>({})
@@ -75,6 +78,8 @@ export default function LearnDocsView() {
         loadCircuit,
         setActiveCircuit,
         setActiveView,
+        projectId: activeProjectId ?? undefined,
+        onProjectRefresh: activeProjectId ? refreshActiveProject : undefined,
       })
     } catch (err) {
       setLaunchError(err instanceof Error ? err.message : 'Unable to launch tutorial circuit')
@@ -94,6 +99,7 @@ export default function LearnDocsView() {
   return (
     <main className="flex-1 min-h-0 overflow-y-auto bg-ql-bg text-ql-text">
       <div
+        data-tour="learn-docs-hub"
         className="mx-auto py-10 space-y-10"
         style={{
           width: 'min(calc(100% - 2 * var(--page-gutter)), var(--content-max-width))',

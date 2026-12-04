@@ -12,8 +12,8 @@
  *   7. Export          — OpenQASM 2.0/3.0, JSON, CSV, Execution Report
  */
 
-import { Suspense, lazy, useState } from 'react'
-import { useUIStore } from '../../store/uiStore'
+import { Suspense, lazy } from 'react'
+import { useUIStore, type BottomTab } from '../../store/uiStore'
 import { useMultiSimStore } from '../../store/multiSimStore'
 import { useAgentStore } from '../../store/agentStore'
 import ErrorBoundary from './ErrorBoundary'
@@ -27,15 +27,17 @@ const SourceTracePanel = lazy(() => import('../agent/SourceTracePanel'))
 const CircuitHistoryPanel = lazy(() => import('../circuit/CircuitHistoryPanel'))
 const ExportPanel = lazy(() => import('../circuit/ExportPanel'))
 
-type Tab = 'validation' | 'inspector' | 'agent' | 'activity' | 'trace' | 'history' | 'export'
-
 export default function BottomPanel() {
-  const { isBottomPanelOpen, toggleBottomPanel } = useUIStore()
-  const [activeTab, setActiveTab] = useState<Tab>('inspector')
+  const {
+    isBottomPanelOpen,
+    toggleBottomPanel,
+    activeBottomTab: activeTab,
+    setActiveBottomTab: setActiveTab,
+  } = useUIStore()
   const { stepRun } = useMultiSimStore()
   const pendingCount = useAgentStore((s) => s.pendingApprovals.length)
 
-  const TABS: { key: Tab; label: string; badge?: number }[] = [
+  const TABS: { key: BottomTab; label: string; badge?: number }[] = [
     { key: 'validation', label: 'Validation' },
     { key: 'inspector', label: 'State Inspector' },
     { key: 'agent', label: 'AI Agent', badge: pendingCount > 0 ? pendingCount : undefined },
@@ -45,11 +47,12 @@ export default function BottomPanel() {
     { key: 'export', label: 'Export' },
   ]
 
-  const tallTabs: Tab[] = ['agent', 'activity', 'trace', 'history', 'export']
+  const tallTabs: BottomTab[] = ['agent', 'activity', 'trace', 'history', 'export']
   const expandedHeight = tallTabs.includes(activeTab) ? 'h-80' : 'h-56'
 
   return (
     <div
+      data-tour="bottom-drawer"
       className={`flex flex-col border-t border-ql-border bg-ql-surface shrink-0 transition-all duration-200 ${
         isBottomPanelOpen ? expandedHeight : 'h-9'
       }`}
@@ -71,7 +74,7 @@ export default function BottomPanel() {
           <span>{isBottomPanelOpen ? '▼' : '▲'}</span>
         </button>
 
-        {TABS.map((tab) => {
+        {TABS.slice(0, 5).map((tab) => {
           const isSelected = activeTab === tab.key && isBottomPanelOpen
           return (
             <button
@@ -79,6 +82,7 @@ export default function BottomPanel() {
               type="button"
               role="tab"
               id={`tab-${tab.key}`}
+              data-tour={`bottom-tab-${tab.key}`}
               aria-selected={isSelected}
               aria-controls={`tabpanel-${tab.key}`}
               onClick={() => {
@@ -101,6 +105,35 @@ export default function BottomPanel() {
             </button>
           )
         })}
+
+        <div data-tour="bottom-tabs-history-export" className="flex items-center h-full shrink-0">
+          {TABS.slice(5).map((tab) => {
+            const isSelected = activeTab === tab.key && isBottomPanelOpen
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                id={`tab-${tab.key}`}
+                data-tour={`bottom-tab-${tab.key}`}
+                aria-selected={isSelected}
+                aria-controls={`tabpanel-${tab.key}`}
+                onClick={() => {
+                  setActiveTab(tab.key)
+                  if (!isBottomPanelOpen) toggleBottomPanel()
+                }}
+                className={[
+                  'px-3 h-full text-xs border-r border-ql-border border-t-2 transition-colors whitespace-nowrap flex items-center gap-1.5',
+                  isSelected
+                    ? 'border-t-ql-accent text-ql-text font-semibold bg-ql-bg'
+                    : 'border-t-transparent font-medium text-ql-text-muted hover:text-ql-text',
+                ].join(' ')}
+              >
+                <span>{tab.label}</span>
+              </button>
+            )
+          })}
+        </div>
 
         <div className="ml-auto pr-3 flex items-center shrink-0">
           {stepRun && <ExecutionStepControls />}

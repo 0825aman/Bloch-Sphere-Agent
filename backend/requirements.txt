@@ -2,7 +2,10 @@
 # Compatible across Python 3.11 / 3.12 (Docker/Render) and Python 3.14 (local dev)
 
 # Web framework & ASGI server
-fastapi>=0.115.0,<1.0
+fastapi>=0.115.0,<0.166.0
+# FastAPI 0.165.x native telemetry passes positional args to opentelemetry._logs.get_logger(),
+# which fails with TypeError on opentelemetry-api>=1.46.0 (keyword-only signature).
+opentelemetry-api>=1.44.0,<1.46.0
 uvicorn[standard]>=0.30.0,<1.0
 pydantic>=2.8.2,<3.0
 pydantic-settings>=2.3.4,<3.0

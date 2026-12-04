@@ -95,7 +95,7 @@ export default function BlochSpherePanel() {
   const displayMixed  = isCircuitMode && circuitQubitState ? circuitQubitState.is_mixed : isMixed
 
   return (
-    <div className="flex flex-col w-full h-full overflow-hidden">
+    <div data-tour="bloch-sphere" className="flex flex-col w-full h-full overflow-hidden">
 
       {/* ── Section header with mode toggle ── */}
       <div className="panel-section-header shrink-0">

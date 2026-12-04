@@ -8,14 +8,17 @@ only changing DATABASE_URL — no repository changes needed.
 
 from __future__ import annotations
 
+import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
+from app.config import settings
 from app.db.models import (
     AgentActivityEventModel,
     AgentApprovalRequestModel,
@@ -24,9 +27,11 @@ from app.db.models import (
     CircuitHistoryModel,
     CircuitModel,
     ConversationMessageModel,
+    EmailVerificationTokenModel,
     ExecutionRunModel,
     ProjectModel,
     SimulationResultModel,
+    UserModel,
     UserSessionModel,
 )
 
@@ -42,10 +47,14 @@ def create_project(
     db: Session,
     name: str,
     owner_session_id: Optional[str] = None,
+    owner_user_id: Optional[str] = None,
+    description: Optional[str] = None,
 ) -> ProjectModel:
     project = ProjectModel(
         project_id=str(uuid.uuid4()),
         name=name,
+        description=description,
+        owner_user_id=owner_user_id,
         owner_session_id=owner_session_id,
         created_at=_utcnow(),
         updated_at=_utcnow(),
@@ -63,16 +72,167 @@ def get_project(db: Session, project_id: str) -> Optional[ProjectModel]:
 def list_projects(
     db: Session,
     owner_session_id: Optional[str] = None,
+    owner_user_id: Optional[str] = None,
 ) -> list[ProjectModel]:
     query = db.query(ProjectModel)
-    if owner_session_id is not None:
+    if owner_user_id is not None:
+        query = query.filter(ProjectModel.owner_user_id == owner_user_id)
+    elif owner_session_id is not None:
         query = query.filter(
             (ProjectModel.owner_session_id.is_(None))
             | (ProjectModel.owner_session_id == owner_session_id)
         )
     else:
-        query = query.filter(ProjectModel.owner_session_id.is_(None))
+        query = query.filter(ProjectModel.owner_session_id.is_(None), ProjectModel.owner_user_id.is_(None))
     return query.order_by(ProjectModel.updated_at.desc()).all()
+
+
+def update_project(
+    db: Session,
+    project_id: str,
+    *,
+    name: Optional[str] = None,
+    description: Optional[str] = None,
+) -> Optional[ProjectModel]:
+    project = get_project(db, project_id)
+    if project is None:
+        return None
+    if name is not None:
+        project.name = name
+    if description is not None:
+        project.description = description
+    project.updated_at = _utcnow()
+    db.commit()
+    db.refresh(project)
+    return project
+
+
+def _delete_langgraph_checkpoints_for_threads(thread_ids: list[str]) -> None:
+    """Clean up LangGraph SqliteSaver checkpoint rows for deleted circuit threads."""
+    if not thread_ids:
+        return
+    db_path_raw = settings.agent_checkpoint_db_path
+    if not db_path_raw:
+        return
+    db_path = Path(db_path_raw)
+    if not db_path.exists():
+        return
+    placeholders = ",".join("?" for _ in thread_ids)
+    try:
+        with sqlite3.connect(str(db_path), timeout=5.0) as conn:
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            for table in ("checkpoints", "writes", "checkpoint_blobs", "checkpoint_writes"):
+                if table in tables:
+                    conn.execute(
+                        f"DELETE FROM {table} WHERE thread_id IN ({placeholders})",
+                        thread_ids,
+                    )
+            conn.commit()
+    except Exception:
+        # Checkpoint tables may not exist yet or live on another storage backend
+        pass
+
+
+def delete_project(db: Session, project_id: str) -> bool:
+    """Delete an entire project and cascade circuits, simulations, history, AI chats, and checkpoints."""
+    project = get_project(db, project_id)
+    if project is None:
+        return False
+
+    circuit_rows = (
+        db.query(CircuitModel.circuit_id)
+        .filter(CircuitModel.project_id == project_id)
+        .all()
+    )
+    circuit_ids = [r[0] for r in circuit_rows]
+    thread_ids = [f"circuit_{cid}" for cid in circuit_ids]
+
+    if circuit_ids:
+        db.query(AgentActivityEventModel).filter(
+            AgentActivityEventModel.circuit_id.in_(circuit_ids)
+        ).delete(synchronize_session=False)
+        db.query(AgentApprovalRequestModel).filter(
+            AgentApprovalRequestModel.circuit_id.in_(circuit_ids)
+        ).delete(synchronize_session=False)
+        db.query(AgentExecutionModel).filter(
+            AgentExecutionModel.circuit_id.in_(circuit_ids)
+        ).delete(synchronize_session=False)
+        db.query(SimulationResultModel).filter(
+            SimulationResultModel.circuit_id.in_(circuit_ids)
+        ).delete(synchronize_session=False)
+        db.query(ExecutionRunModel).filter(
+            ExecutionRunModel.circuit_id.in_(circuit_ids)
+        ).delete(synchronize_session=False)
+        db.query(CircuitHistoryModel).filter(
+            CircuitHistoryModel.circuit_id.in_(circuit_ids)
+        ).delete(synchronize_session=False)
+        db.query(ConversationMessageModel).filter(
+            (ConversationMessageModel.project_id == project_id)
+            | (ConversationMessageModel.circuit_id.in_(circuit_ids))
+        ).delete(synchronize_session=False)
+        db.query(CircuitModel).filter(
+            CircuitModel.circuit_id.in_(circuit_ids)
+        ).delete(synchronize_session=False)
+    else:
+        db.query(ConversationMessageModel).filter(
+            ConversationMessageModel.project_id == project_id
+        ).delete(synchronize_session=False)
+
+    db.delete(project)
+    db.commit()
+    _delete_langgraph_checkpoints_for_threads(thread_ids)
+    return True
+
+
+def get_project_stats_map(
+    db: Session,
+    project_ids: list[str],
+) -> dict[str, dict[str, int]]:
+    """Aggregate circuit, simulation run, and AI message counts per project."""
+    stats: dict[str, dict[str, int]] = {
+        pid: {"circuit_count": 0, "simulation_count": 0, "chat_message_count": 0}
+        for pid in project_ids
+    }
+    if not project_ids:
+        return stats
+
+    for pid, cnt in (
+        db.query(CircuitModel.project_id, func.count(CircuitModel.circuit_id))
+        .filter(CircuitModel.project_id.in_(project_ids))
+        .group_by(CircuitModel.project_id)
+        .all()
+    ):
+        if pid in stats:
+            stats[pid]["circuit_count"] = int(cnt or 0)
+
+    for pid, cnt in (
+        db.query(CircuitModel.project_id, func.count(ExecutionRunModel.run_id))
+        .join(ExecutionRunModel, ExecutionRunModel.circuit_id == CircuitModel.circuit_id)
+        .filter(CircuitModel.project_id.in_(project_ids))
+        .group_by(CircuitModel.project_id)
+        .all()
+    ):
+        if pid in stats:
+            stats[pid]["simulation_count"] = int(cnt or 0)
+
+    for pid, cnt in (
+        db.query(ConversationMessageModel.project_id, func.count(ConversationMessageModel.id))
+        .filter(
+            ConversationMessageModel.project_id.in_(project_ids),
+            ConversationMessageModel.role.in_(("user", "assistant")),
+        )
+        .group_by(ConversationMessageModel.project_id)
+        .all()
+    ):
+        if pid in stats:
+            stats[pid]["chat_message_count"] = int(cnt or 0)
+
+    return stats
 
 
 # ── Circuit repository ────────────────────────────────────────────────────────
@@ -83,6 +243,7 @@ def create_circuit(
     name: str,
     circuit_json: dict,
     owner_session_id: Optional[str] = None,
+    owner_user_id: Optional[str] = None,
 ) -> CircuitModel:
     circuit = CircuitModel(
         circuit_id=str(uuid.uuid4()),
@@ -90,11 +251,15 @@ def create_circuit(
         name=name,
         version=1,
         circuit_json=circuit_json,
+        owner_user_id=owner_user_id,
         owner_session_id=owner_session_id,
         created_at=_utcnow(),
         updated_at=_utcnow(),
     )
     db.add(circuit)
+    project = get_project(db, project_id)
+    if project is not None:
+        project.updated_at = _utcnow()
     db.commit()
     db.refresh(circuit)
     return circuit
@@ -112,6 +277,9 @@ def update_circuit(db: Session, circuit_id: str, circuit_json: dict, new_version
     flag_modified(circuit, "circuit_json")
     circuit.version = new_version
     circuit.updated_at = _utcnow()
+    project = get_project(db, circuit.project_id)
+    if project is not None:
+        project.updated_at = _utcnow()
     db.commit()
     db.refresh(circuit)
     return circuit
@@ -121,8 +289,34 @@ def delete_circuit(db: Session, circuit_id: str) -> bool:
     circuit = get_circuit(db, circuit_id)
     if circuit is None:
         return False
+    project_id = circuit.project_id
+    db.query(AgentActivityEventModel).filter(
+        AgentActivityEventModel.circuit_id == circuit_id
+    ).delete(synchronize_session=False)
+    db.query(AgentApprovalRequestModel).filter(
+        AgentApprovalRequestModel.circuit_id == circuit_id
+    ).delete(synchronize_session=False)
+    db.query(AgentExecutionModel).filter(
+        AgentExecutionModel.circuit_id == circuit_id
+    ).delete(synchronize_session=False)
+    db.query(SimulationResultModel).filter(
+        SimulationResultModel.circuit_id == circuit_id
+    ).delete(synchronize_session=False)
+    db.query(ExecutionRunModel).filter(
+        ExecutionRunModel.circuit_id == circuit_id
+    ).delete(synchronize_session=False)
+    db.query(CircuitHistoryModel).filter(
+        CircuitHistoryModel.circuit_id == circuit_id
+    ).delete(synchronize_session=False)
+    db.query(ConversationMessageModel).filter(
+        ConversationMessageModel.circuit_id == circuit_id
+    ).delete(synchronize_session=False)
     db.delete(circuit)
+    project = get_project(db, project_id)
+    if project is not None:
+        project.updated_at = _utcnow()
     db.commit()
+    _delete_langgraph_checkpoints_for_threads([f"circuit_{circuit_id}"])
     return True
 
 
@@ -130,16 +324,145 @@ def list_circuits_for_project(
     db: Session,
     project_id: str,
     owner_session_id: Optional[str] = None,
+    owner_user_id: Optional[str] = None,
 ) -> list[CircuitModel]:
     query = db.query(CircuitModel).filter(CircuitModel.project_id == project_id)
-    if owner_session_id is not None:
+    if owner_user_id is not None:
+        query = query.filter(CircuitModel.owner_user_id == owner_user_id)
+    elif owner_session_id is not None:
         query = query.filter(
             (CircuitModel.owner_session_id.is_(None))
             | (CircuitModel.owner_session_id == owner_session_id)
         )
     else:
-        query = query.filter(CircuitModel.owner_session_id.is_(None))
+        query = query.filter(CircuitModel.owner_session_id.is_(None), CircuitModel.owner_user_id.is_(None))
     return query.order_by(CircuitModel.updated_at.desc()).all()
+
+
+def get_circuit_stats_map(
+    db: Session,
+    circuit_ids: list[str],
+) -> dict[str, dict[str, int]]:
+    stats: dict[str, dict[str, int]] = {
+        cid: {"simulation_count": 0, "chat_message_count": 0, "history_count": 0}
+        for cid in circuit_ids
+    }
+    if not circuit_ids:
+        return stats
+
+    for cid, cnt in (
+        db.query(ExecutionRunModel.circuit_id, func.count(ExecutionRunModel.run_id))
+        .filter(ExecutionRunModel.circuit_id.in_(circuit_ids))
+        .group_by(ExecutionRunModel.circuit_id)
+        .all()
+    ):
+        if cid in stats:
+            stats[cid]["simulation_count"] = int(cnt or 0)
+
+    for cid, cnt in (
+        db.query(ConversationMessageModel.circuit_id, func.count(ConversationMessageModel.id))
+        .filter(
+            ConversationMessageModel.circuit_id.in_(circuit_ids),
+            ConversationMessageModel.role.in_(("user", "assistant")),
+        )
+        .group_by(ConversationMessageModel.circuit_id)
+        .all()
+    ):
+        if cid in stats:
+            stats[cid]["chat_message_count"] = int(cnt or 0)
+
+    for cid, cnt in (
+        db.query(CircuitHistoryModel.circuit_id, func.count(CircuitHistoryModel.mutation_id))
+        .filter(CircuitHistoryModel.circuit_id.in_(circuit_ids))
+        .group_by(CircuitHistoryModel.circuit_id)
+        .all()
+    ):
+        if cid in stats:
+            stats[cid]["history_count"] = int(cnt or 0)
+
+    return stats
+
+
+def list_project_conversations(
+    db: Session,
+    project_id: str,
+    limit: int = 100,
+) -> list[ConversationMessageModel]:
+    rows = (
+        db.query(ConversationMessageModel)
+        .filter(
+            ConversationMessageModel.project_id == project_id,
+            ConversationMessageModel.role.in_(("user", "assistant")),
+        )
+        .order_by(ConversationMessageModel.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    rows.reverse()
+    return rows
+
+
+def delete_circuit_history_entry(db: Session, circuit_id: str, mutation_id: str) -> bool:
+    row = (
+        db.query(CircuitHistoryModel)
+        .filter(
+            CircuitHistoryModel.circuit_id == circuit_id,
+            CircuitHistoryModel.mutation_id == mutation_id,
+        )
+        .first()
+    )
+    if row is None:
+        return False
+    db.delete(row)
+    db.commit()
+    return True
+
+
+def clear_circuit_history(db: Session, circuit_id: str) -> int:
+    deleted = (
+        db.query(CircuitHistoryModel)
+        .filter(CircuitHistoryModel.circuit_id == circuit_id)
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return int(deleted)
+
+
+def delete_simulation_data_for_circuit(db: Session, circuit_id: str) -> dict[str, int]:
+    deleted_results = (
+        db.query(SimulationResultModel)
+        .filter(SimulationResultModel.circuit_id == circuit_id)
+        .delete(synchronize_session=False)
+    )
+    deleted_runs = (
+        db.query(ExecutionRunModel)
+        .filter(ExecutionRunModel.circuit_id == circuit_id)
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return {
+        "deleted_results": int(deleted_results),
+        "deleted_runs": int(deleted_runs),
+    }
+
+
+def delete_execution_run(db: Session, circuit_id: str, run_id: str) -> bool:
+    run = (
+        db.query(ExecutionRunModel)
+        .filter(
+            ExecutionRunModel.run_id == run_id,
+            ExecutionRunModel.circuit_id == circuit_id,
+        )
+        .first()
+    )
+    if run is None:
+        return False
+    db.query(SimulationResultModel).filter(
+        SimulationResultModel.run_id == run_id
+    ).delete(synchronize_session=False)
+    db.delete(run)
+    db.commit()
+    return True
 
 
 # ── Circuit history (undo/redo) ───────────────────────────────────────────────
@@ -959,3 +1282,252 @@ def update_user_session_llm(
     db.commit()
     db.refresh(row)
     return row
+
+
+# ── User accounts, email verification & Google OAuth repositories ─────────────
+
+def create_user(
+    db: Session,
+    *,
+    email: str,
+    full_name: str,
+    password_hash: Optional[str] = None,
+    auth_provider: str = "email",
+    google_sub: Optional[str] = None,
+    avatar_url: Optional[str] = None,
+    is_email_verified: bool = False,
+    has_completed_onboarding: bool = False,
+) -> UserModel:
+    now = _utcnow()
+    user = UserModel(
+        user_id=f"usr_{uuid.uuid4().hex}",
+        email=email.strip().lower(),
+        full_name=full_name.strip(),
+        password_hash=password_hash,
+        auth_provider=auth_provider,
+        google_sub=google_sub,
+        avatar_url=avatar_url,
+        is_email_verified=is_email_verified,
+        verified_at=now if is_email_verified else None,
+        has_completed_onboarding=has_completed_onboarding,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def get_user_by_id(db: Session, user_id: str) -> Optional[UserModel]:
+    return db.query(UserModel).filter(UserModel.user_id == user_id).first()
+
+
+def get_user_by_email(db: Session, email: str) -> Optional[UserModel]:
+    cleaned = (email or "").strip().lower()
+    if not cleaned:
+        return None
+    return db.query(UserModel).filter(UserModel.email == cleaned).first()
+
+
+def get_user_by_google_sub(db: Session, google_sub: str) -> Optional[UserModel]:
+    if not google_sub:
+        return None
+    return db.query(UserModel).filter(UserModel.google_sub == google_sub).first()
+
+
+def update_pending_user_registration(
+    db: Session,
+    user: UserModel,
+    *,
+    full_name: str,
+    password_hash: str,
+) -> UserModel:
+    user.full_name = full_name.strip()
+    user.password_hash = password_hash
+    user.updated_at = _utcnow()
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def mark_user_email_verified(db: Session, user: UserModel) -> UserModel:
+    now = _utcnow()
+    user.is_email_verified = True
+    if user.verified_at is None:
+        user.verified_at = now
+    user.updated_at = now
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def set_user_onboarding_completed(
+    db: Session,
+    user: UserModel,
+    *,
+    completed: bool = True,
+) -> UserModel:
+    user.has_completed_onboarding = completed
+    user.updated_at = _utcnow()
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def link_user_google_identity(
+    db: Session,
+    user: UserModel,
+    *,
+    google_sub: str,
+    full_name: Optional[str] = None,
+    avatar_url: Optional[str] = None,
+) -> UserModel:
+    now = _utcnow()
+    user.google_sub = google_sub
+    if user.auth_provider == "email" and user.password_hash:
+        user.auth_provider = "both"
+    elif not user.auth_provider:
+        user.auth_provider = "google"
+    if full_name and not user.full_name:
+        user.full_name = full_name.strip()
+    if avatar_url:
+        user.avatar_url = avatar_url
+    if not user.is_email_verified:
+        user.is_email_verified = True
+        user.verified_at = now
+    user.updated_at = now
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def create_email_verification_token(
+    db: Session,
+    *,
+    user_id: str,
+    email: str,
+    code_hash: str,
+    token_hash: str,
+    ttl_minutes: int = 15,
+) -> EmailVerificationTokenModel:
+    now = _utcnow()
+    # Invalidate earlier unconsumed verification tokens for this user
+    (
+        db.query(EmailVerificationTokenModel)
+        .filter(
+            EmailVerificationTokenModel.user_id == user_id,
+            EmailVerificationTokenModel.consumed_at.is_(None),
+        )
+        .update({"consumed_at": now}, synchronize_session=False)
+    )
+    row = EmailVerificationTokenModel(
+        token_id=str(uuid.uuid4()),
+        user_id=user_id,
+        email=email.strip().lower(),
+        code_hash=code_hash,
+        token_hash=token_hash,
+        expires_at=now + timedelta(minutes=max(1, ttl_minutes)),
+        consumed_at=None,
+        attempts=0,
+        created_at=now,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def get_latest_active_verification_token(
+    db: Session,
+    email: str,
+) -> Optional[EmailVerificationTokenModel]:
+    cleaned = (email or "").strip().lower()
+    return (
+        db.query(EmailVerificationTokenModel)
+        .filter(
+            EmailVerificationTokenModel.email == cleaned,
+            EmailVerificationTokenModel.consumed_at.is_(None),
+        )
+        .order_by(EmailVerificationTokenModel.created_at.desc())
+        .first()
+    )
+
+
+def get_verification_token_by_hash(
+    db: Session,
+    token_hash: str,
+) -> Optional[EmailVerificationTokenModel]:
+    return (
+        db.query(EmailVerificationTokenModel)
+        .filter(
+            EmailVerificationTokenModel.token_hash == token_hash,
+            EmailVerificationTokenModel.consumed_at.is_(None),
+        )
+        .first()
+    )
+
+
+def increment_verification_attempts(
+    db: Session,
+    row: EmailVerificationTokenModel,
+) -> EmailVerificationTokenModel:
+    row.attempts = int(row.attempts or 0) + 1
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def consume_verification_token(
+    db: Session,
+    row: EmailVerificationTokenModel,
+) -> EmailVerificationTokenModel:
+    row.consumed_at = _utcnow()
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def create_authenticated_user_session(
+    db: Session,
+    *,
+    user_id: str,
+    ttl_hours: int = 168,
+    user_agent: Optional[str] = None,
+    existing_session_id: Optional[str] = None,
+) -> UserSessionModel:
+    """Create or bind an authenticated server session linked to `user_id`."""
+    now = _utcnow()
+    expires = now + timedelta(hours=max(1, ttl_hours))
+    # Always mint a fresh session ID on login to prevent session fixation
+    session_id = f"sess_{uuid.uuid4().hex}"
+    if existing_session_id:
+        old = get_user_session(db, existing_session_id)
+        if old is not None and old.revoked_at is None:
+            old.revoked_at = now
+    row = UserSessionModel(
+        session_id=session_id,
+        user_id=user_id,
+        created_at=now,
+        expires_at=expires,
+        last_seen_at=now,
+        revoked_at=None,
+        user_agent=(user_agent or "")[:256] if user_agent else None,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def get_authenticated_session_with_user(
+    db: Session,
+    session_id: Optional[str],
+) -> tuple[Optional[UserSessionModel], Optional[UserModel]]:
+    if not session_id:
+        return None, None
+    sess = get_user_session(db, session_id)
+    if sess is None or not sess.user_id:
+        return sess, None
+    user = get_user_by_id(db, sess.user_id)
+    return sess, user

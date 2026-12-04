@@ -27,6 +27,7 @@ logger = structlog.get_logger(__name__)
 _SAFE_REQ_ID_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 _RATE_LIMITED_PREFIXES = (
+    "/api/v1/auth",
     "/api/v1/circuit",
     "/api/v1/simulation",
     "/api/v1/agent",

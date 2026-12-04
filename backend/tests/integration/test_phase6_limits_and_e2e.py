@@ -31,10 +31,23 @@ class _ScriptedModel:
         return AIMessage(content="Done.")
 
 
+def _auth_headers(client: TestClient, tag: str) -> dict[str, str]:
+    email = f"p6_{tag}_{uuid.uuid4().hex[:8]}@example.com"
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"full_name": f"User {tag}", "email": email, "password": "Password1"},
+    )
+    assert reg.status_code == 201
+    code = reg.json()["dev_verification_code"]
+    ver = client.post("/api/v1/auth/verify-email", json={"email": email, "code": code})
+    assert ver.status_code == 200
+    return {"X-Session-ID": ver.json()["session_id"]}
+
+
 def test_circuit_and_simulation_resource_bounds(monkeypatch):
     http_rate_limiter.reset()
     with TestClient(app) as client:
-        headers = {"X-Session-ID": f"limits-{uuid.uuid4().hex[:8]}"}
+        headers = _auth_headers(client, "limits")
 
         # Qubit cap on creation (422)
         monkeypatch.setattr(settings, "max_circuit_qubits", 3)
@@ -151,9 +164,8 @@ def test_full_end_to_end_lifecycle_without_live_llm(monkeypatch):
     metrics.reset()
 
     with TestClient(app) as client:
-        # 1. Create session + project + 2-qubit circuit
-        sess = client.post("/api/v1/settings/session").json()
-        headers = {"X-Session-ID": sess["session_id"]}
+        # 1. Authenticate user + project + 2-qubit circuit
+        headers = _auth_headers(client, "e2e")
 
         proj = client.post(
             "/api/v1/projects",

@@ -297,12 +297,17 @@ export default function CircuitEditor() {
   }, [selectGate])
 
   if (!circuit) {
-    return <EmptyCircuitPrompt />
+    return (
+      <div data-tour="circuit-canvas" className="w-full h-full">
+        <EmptyCircuitPrompt />
+      </div>
+    )
   }
 
   return (
     <div
       ref={reactFlowWrapper}
+      data-tour="circuit-canvas"
       className="w-full h-full"
       onDragOver={onDragOver}
       onDrop={onDrop}

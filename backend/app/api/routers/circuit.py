@@ -20,6 +20,7 @@ _audit_log = structlog.get_logger(__name__)
 
 from app.api.dependencies import (
     extract_presented_session_id,
+    require_authenticated_user,
     require_circuit_access,
     require_project_access,
 )
@@ -231,19 +232,21 @@ def create_circuit(
                 "message": f"num_qubits must be between 1 and {settings.max_circuit_qubits}.",
             },
         )
-    owner_session_id = extract_presented_session_id(request)
+    session_id, user = require_authenticated_user(db, extract_presented_session_id(request))
     project_id = body.project_id
     if not project_id:
-        projects = repo.list_projects(db, owner_session_id=owner_session_id)
-        default = next(
-            (p for p in projects if p.name == "Default" and p.owner_session_id == owner_session_id),
-            None,
-        )
+        projects = repo.list_projects(db, owner_user_id=user.user_id)
+        default = next((p for p in projects if p.name == "Default"), None)
         if default is None:
-            default = repo.create_project(db, "Default", owner_session_id=owner_session_id)
+            default = repo.create_project(
+                db,
+                "Default",
+                owner_session_id=session_id,
+                owner_user_id=user.user_id,
+            )
         project_id = default.project_id
     else:
-        require_project_access(db, project_id, owner_session_id)
+        require_project_access(db, project_id, session_id)
 
     circuit = Circuit.empty(project_id=project_id, name=body.name, num_qubits=body.num_qubits)
     circuit_model = repo.create_circuit(
@@ -251,7 +254,8 @@ def create_circuit(
         project_id=project_id,
         name=circuit.name,
         circuit_json=circuit.model_dump(mode="json"),
-        owner_session_id=owner_session_id,
+        owner_session_id=session_id,
+        owner_user_id=user.user_id,
     )
     circuit.circuit_id = circuit_model.circuit_id
     repo.update_circuit(db, circuit_model.circuit_id, circuit.model_dump(mode="json"), 1)
@@ -282,6 +286,53 @@ def rename_circuit(
     updated, _ = svc.rename_circuit(circuit, body.name)
     _on_circuit_mutated(db, updated)
     return updated
+
+
+@router.delete("/{circuit_id}")
+def delete_circuit(
+    circuit_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete a circuit inside a project along with its simulations, history, and AI chat."""
+    _ = _load_circuit_or_404(circuit_id, db, request)
+    ok = repo.delete_circuit(db, circuit_id)
+    if not ok:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "CIRCUIT_NOT_FOUND", "message": "Circuit not found"},
+        )
+    return {"deleted": True, "circuit_id": circuit_id}
+
+
+@router.delete("/{circuit_id}/history")
+def clear_circuit_history_entries(
+    circuit_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete all version mutation history entries recorded for a circuit."""
+    _ = _load_circuit_or_404(circuit_id, db, request)
+    deleted_count = repo.clear_circuit_history(db, circuit_id)
+    return {"deleted": True, "circuit_id": circuit_id, "deleted_count": deleted_count}
+
+
+@router.delete("/{circuit_id}/history/{mutation_id}")
+def delete_circuit_history_entry(
+    circuit_id: str,
+    mutation_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete a specific version mutation history entry for a circuit."""
+    _ = _load_circuit_or_404(circuit_id, db, request)
+    deleted = repo.delete_circuit_history_entry(db, circuit_id, mutation_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "HISTORY_ENTRY_NOT_FOUND", "message": "History entry not found."},
+        )
+    return {"deleted": True, "circuit_id": circuit_id, "mutation_id": mutation_id}
 
 
 @router.get("/{circuit_id}/history", response_model=List[HistoryEntry])

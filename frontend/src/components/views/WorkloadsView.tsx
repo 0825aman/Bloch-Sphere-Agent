@@ -3,11 +3,14 @@
  * Reflects real data from circuitStore, multiSimStore, and settingsStore (zero synthetic jobs).
  */
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import * as simApi from '../../api/simulationApi'
 import { useCircuitStore } from '../../store/circuitStore'
 import { useMultiSimStore } from '../../store/multiSimStore'
+import { useProjectStore } from '../../store/projectStore'
 import { useSettingsStore } from '../../store/settingsStore'
 import { useUIStore } from '../../store/uiStore'
+import type { RunStatusResponse } from '../../types/simulation'
 import PlatformFooter from '../layout/PlatformFooter'
 
 export default function WorkloadsView() {
@@ -23,7 +26,24 @@ export default function WorkloadsView() {
     runStepSimulation,
   } = useMultiSimStore()
   const { settings, fetchSettings } = useSettingsStore()
+  const { activeProjectDetail, deleteSimulationDataInProject, deleteSimulationRunInProject } =
+    useProjectStore()
   const setActiveView = useUIStore((s) => s.setActiveView)
+
+  const [runs, setRuns] = useState<RunStatusResponse[]>([])
+  const [runsBusy, setRunsBusy] = useState(false)
+
+  const fetchRuns = async (circuitId: string) => {
+    setRunsBusy(true)
+    try {
+      const list = await simApi.listSimulationRuns(circuitId)
+      setRuns(list)
+    } catch {
+      setRuns([])
+    } finally {
+      setRunsBusy(false)
+    }
+  }
 
   useEffect(() => {
     if (!settings) {
@@ -31,9 +51,18 @@ export default function WorkloadsView() {
     }
   }, [settings, fetchSettings])
 
+  useEffect(() => {
+    if (circuit?.circuit_id) {
+      fetchRuns(circuit.circuit_id).catch(() => {})
+    } else {
+      setRuns([])
+    }
+  }, [circuit?.circuit_id, currentResult?.simulation_id, status])
+
   return (
     <main className="flex-1 min-h-0 overflow-y-auto bg-ql-bg text-ql-text">
       <div
+        data-tour="workloads-overview"
         className="mx-auto py-10 space-y-8"
         style={{
           width: 'min(calc(100% - 2 * var(--page-gutter)), var(--content-max-width))',
@@ -47,6 +76,11 @@ export default function WorkloadsView() {
             <h1 className="text-2xl sm:text-3xl font-normal text-ql-text mt-1">
               Workloads &amp; Execution Status
             </h1>
+            {activeProjectDetail && (
+              <div className="text-xs font-mono text-ql-text-muted mt-1">
+                Project: <span className="text-ql-accent">{activeProjectDetail.project.name}</span>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -191,6 +225,72 @@ export default function WorkloadsView() {
             </div>
           )}
         </section>
+
+        {/* Persisted Simulation Runs in Active Circuit / Project */}
+        {circuit && (
+          <section className="resource-card space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-medium text-ql-text">
+                  Saved Simulation Runs ({runs.length})
+                </h2>
+                <p className="text-xs text-ql-text-muted">
+                  Persisted simulation executions stored inside this circuit &amp; project.
+                </p>
+              </div>
+              {runs.length > 0 && (
+                <button
+                  type="button"
+                  disabled={runsBusy}
+                  onClick={() => {
+                    deleteSimulationDataInProject(circuit.circuit_id)
+                      .then(() => fetchRuns(circuit.circuit_id))
+                      .catch(() => {})
+                  }}
+                  className="px-3 py-1.5 rounded text-xs text-ql-red border border-ql-red/40 hover:bg-ql-red/10"
+                >
+                  Delete All Simulation Data
+                </button>
+              )}
+            </div>
+
+            {runs.length === 0 ? (
+              <p className="text-xs text-ql-text-muted py-2">
+                No saved execution runs recorded yet for &ldquo;{circuit.name}&rdquo;.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {runs.map((run) => (
+                  <div
+                    key={run.run_id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-ql-border bg-ql-bg px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2 font-mono">
+                      <span className="text-ql-accent font-semibold">{run.run_type}</span>
+                      <span className="text-ql-text">v{run.circuit_version}</span>
+                      <span className="text-ql-text-muted capitalize">· {run.status}</span>
+                      <span className="text-[11px] text-ql-text-muted">
+                        · {new Date(run.started_at).toLocaleString()}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={runsBusy}
+                      onClick={() => {
+                        deleteSimulationRunInProject(circuit.circuit_id, run.run_id)
+                          .then(() => fetchRuns(circuit.circuit_id))
+                          .catch(() => {})
+                      }}
+                      className="px-2 py-0.5 rounded text-[11px] text-ql-red border border-ql-red/40 hover:bg-ql-red/10"
+                    >
+                      Delete Run
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
       </div>
 
       <PlatformFooter />

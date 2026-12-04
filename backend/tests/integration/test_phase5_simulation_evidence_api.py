@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 from fastapi.testclient import TestClient
 import pytest
 from starlette.websockets import WebSocketDisconnect
@@ -11,8 +13,22 @@ from app.main import app
 client = TestClient(app)
 
 
+def _auth_headers(tag: str) -> dict[str, str]:
+    tc = TestClient(app)
+    email = f"p5sim_{tag}_{uuid.uuid4().hex[:8]}@example.com"
+    reg = tc.post(
+        "/api/v1/auth/register",
+        json={"full_name": f"User {tag}", "email": email, "password": "Password1"},
+    )
+    assert reg.status_code == 201
+    code = reg.json()["dev_verification_code"]
+    ver = tc.post("/api/v1/auth/verify-email", json={"email": email, "code": code})
+    assert ver.status_code == 200
+    return {"X-Session-ID": ver.json()["session_id"]}
+
+
 def test_simulation_evidence_density_matrices_measurement_persistence_and_staleness():
-    headers = {"X-Session-ID": "sess-sim-evidence"}
+    headers = _auth_headers("ev")
     c_res = client.post(
         "/api/v1/circuit",
         json={"name": "Bell Evidence", "num_qubits": 2},
@@ -80,7 +96,8 @@ def test_simulation_evidence_density_matrices_measurement_persistence_and_stalen
 
 
 def test_websocket_broadcasts_and_ownership_rejection():
-    owner_h = {"X-Session-ID": "ws-owner"}
+    owner_h = _auth_headers("ws")
+    owner_sid = owner_h["X-Session-ID"]
     c_res = client.post(
         "/api/v1/circuit",
         json={"name": "WS Test", "num_qubits": 1},
@@ -95,7 +112,7 @@ def test_websocket_broadcasts_and_ownership_rejection():
     assert exc_info.value.code == 1008
 
     # Owner WS receives circuit_updated, simulation_started, simulation_completed, measurement_result
-    with client.websocket_connect(f"/api/v1/simulation/ws/{cid}?session_id=ws-owner") as ws:
+    with client.websocket_connect(f"/api/v1/simulation/ws/{cid}?session_id={owner_sid}") as ws:
         client.post(
             f"/api/v1/circuit/{cid}/gates",
             json={"gate_type": "H", "target_qubit_id": "q0", "step": 0},

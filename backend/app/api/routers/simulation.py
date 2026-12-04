@@ -31,7 +31,8 @@ _sim_log = structlog.get_logger(__name__)
 from app.api.dependencies import (
     extract_presented_session_id,
     extract_ws_session_id,
-    is_ws_session_valid,
+    is_ws_circuit_authorized,
+    require_authenticated_user,
     require_circuit_access,
 )
 from app.api.ws import manager as ws_manager
@@ -62,10 +63,15 @@ router = APIRouter(prefix="/simulation", tags=["simulation"])
 # ── Phase 1 endpoint (unchanged) ─────────────────────────────────────────────
 
 @router.post("/single-qubit", response_model=SingleQubitSimResponse)
-def simulate_single_qubit_endpoint(request: SingleQubitSimRequest) -> SingleQubitSimResponse:
+def simulate_single_qubit_endpoint(
+    body: SingleQubitSimRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> SingleQubitSimResponse:
     """Apply a single quantum gate to a qubit and return the resulting Bloch state."""
+    require_authenticated_user(db, extract_presented_session_id(request))
     try:
-        return simulate_single_qubit(request)
+        return simulate_single_qubit(body)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail={"error": "INVALID_GATE", "message": str(exc)}) from exc
     except Exception as exc:
@@ -335,6 +341,59 @@ def get_simulation_status(
     )
 
 
+@router.get("/{circuit_id}/runs", response_model=list[RunStatusResponse])
+def list_simulation_runs(
+    circuit_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> list[RunStatusResponse]:
+    """List persisted execution runs for a circuit inside the active project."""
+    _ = _authorized_circuit(circuit_id, request, db)
+    runs = repo.list_execution_runs(db, circuit_id)
+    return [
+        RunStatusResponse(
+            run_id=run.run_id,
+            circuit_id=run.circuit_id,
+            circuit_version=run.circuit_version,
+            run_type=getattr(run, "run_type", "statevector") or "statevector",
+            status=run.status,
+            num_steps=run.num_steps,
+            started_at=run.started_at.isoformat(),
+            completed_at=run.completed_at.isoformat() if run.completed_at else None,
+        )
+        for run in runs
+    ]
+
+
+@router.delete("/run/{run_id}")
+def delete_simulation_run(
+    run_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete a single persisted simulation execution run and its step snapshots."""
+    run = repo.get_execution_run(db, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail={"error": "RUN_NOT_FOUND", "message": f"Run {run_id} not found"})
+    require_circuit_access(db, run.circuit_id, extract_presented_session_id(request))
+    ok = repo.delete_execution_run(db, run.circuit_id, run_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail={"error": "RUN_NOT_FOUND", "message": f"Run {run_id} not found"})
+    return {"deleted": True, "run_id": run_id, "circuit_id": run.circuit_id}
+
+
+@router.delete("/{circuit_id}")
+def delete_circuit_simulation_data(
+    circuit_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete all persisted simulation results and execution runs for a circuit inside a project."""
+    _ = _authorized_circuit(circuit_id, request, db)
+    counts = repo.delete_simulation_data_for_circuit(db, circuit_id)
+    return {"deleted": True, "circuit_id": circuit_id, **counts}
+
+
 @router.get("/run/{run_id}", response_model=RunStatusResponse)
 def get_run_by_id(
     run_id: str,
@@ -357,6 +416,59 @@ def get_run_by_id(
         started_at=run.started_at.isoformat(),
         completed_at=run.completed_at.isoformat() if run.completed_at else None,
     )
+
+
+@router.get("/{circuit_id}/runs", response_model=list[RunStatusResponse])
+def list_simulation_runs(
+    circuit_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> list[RunStatusResponse]:
+    """List persisted execution runs for a circuit inside the active project."""
+    _ = _authorized_circuit(circuit_id, request, db)
+    runs = repo.list_execution_runs(db, circuit_id)
+    return [
+        RunStatusResponse(
+            run_id=run.run_id,
+            circuit_id=run.circuit_id,
+            circuit_version=run.circuit_version,
+            run_type=getattr(run, "run_type", "statevector") or "statevector",
+            status=run.status,
+            num_steps=run.num_steps,
+            started_at=run.started_at.isoformat(),
+            completed_at=run.completed_at.isoformat() if run.completed_at else None,
+        )
+        for run in runs
+    ]
+
+
+@router.delete("/run/{run_id}")
+def delete_simulation_run(
+    run_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete a single persisted simulation execution run and its step snapshots."""
+    run = repo.get_execution_run(db, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail={"error": "RUN_NOT_FOUND", "message": f"Run {run_id} not found"})
+    require_circuit_access(db, run.circuit_id, extract_presented_session_id(request))
+    ok = repo.delete_execution_run(db, run.circuit_id, run_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail={"error": "RUN_NOT_FOUND", "message": f"Run {run_id} not found"})
+    return {"deleted": True, "run_id": run_id, "circuit_id": run.circuit_id}
+
+
+@router.delete("/{circuit_id}")
+def delete_circuit_simulation_data(
+    circuit_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete all persisted simulation results and execution runs for a circuit inside a project."""
+    _ = _authorized_circuit(circuit_id, request, db)
+    counts = repo.delete_simulation_data_for_circuit(db, circuit_id)
+    return {"deleted": True, "circuit_id": circuit_id, **counts}
 
 
 # ── Step simulation endpoints ────────────────────────────────────────────────
@@ -575,11 +687,8 @@ async def websocket_simulation(
         return
 
     ws_session = extract_ws_session_id(websocket)
-    if not is_ws_session_valid(db, ws_session):
-        await websocket.close(code=1008, reason="Session expired or revoked")
-        return
-    if circuit_model.owner_session_id is not None and ws_session != circuit_model.owner_session_id:
-        await websocket.close(code=1008, reason="Access denied")
+    if not is_ws_circuit_authorized(db, circuit_id, ws_session):
+        await websocket.close(code=1008, reason="Unauthorized or expired session")
         return
 
     await ws_manager.connect(circuit_id, websocket)

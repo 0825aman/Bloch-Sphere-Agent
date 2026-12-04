@@ -32,6 +32,14 @@ def setup_test_db():
     app.dependency_overrides[get_db] = override_get_db
     Base.metadata.drop_all(bind=engine_test)
     Base.metadata.create_all(bind=engine_test)
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"full_name": "Agent Tester", "email": "agent_api@example.com", "password": "Password1"},
+    )
+    assert reg.status_code == 201
+    code = reg.json()["dev_verification_code"]
+    ver = client.post("/api/v1/auth/verify-email", json={"email": "agent_api@example.com", "code": code})
+    assert ver.status_code == 200
     yield
     Base.metadata.drop_all(bind=engine_test)
     app.dependency_overrides.clear()
@@ -74,7 +82,6 @@ def test_agent_chat_and_history_endpoints():
                 "circuit_version": version,
                 "message": "What does my circuit do?",
             },
-            headers={"X-Session-ID": "test-session-1"},
         )
 
     assert res.status_code == 200, res.text
@@ -144,7 +151,6 @@ def test_agent_chat_rate_limit_returns_429():
         res = client.post(
             "/api/v1/agent/chat",
             json={"circuit_id": cid, "circuit_version": version, "message": "Hi"},
-            headers={"X-Session-ID": "limited-session"},
         )
 
     assert res.status_code == 429

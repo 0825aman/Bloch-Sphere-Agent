@@ -9,8 +9,13 @@
 
 import { useEffect, useState } from 'react'
 import { useSettingsStore } from '../../store/settingsStore'
+import { useTourStore } from '../../store/tourStore'
 import { useUIStore, type ThemeMode } from '../../store/uiStore'
-import { resolveProviderOptions } from '../../utils/llmCatalog'
+import {
+  getQuantumModelProfile,
+  resolveAllModelCards,
+  resolveProviderOptions,
+} from '../../utils/llmCatalog'
 
 interface Props {
   isOpen: boolean
@@ -39,6 +44,7 @@ export default function SettingsPanel({ isOpen, onClose }: Props) {
 
   const themeMode = useUIStore((s) => s.themeMode)
   const setThemeMode = useUIStore((s) => s.setThemeMode)
+  const restartTour = useTourStore((s) => s.restart)
 
   const [selectedProvider, setSelectedProvider] = useState('')
   const [selectedPreset, setSelectedPreset] = useState('')
@@ -78,6 +84,7 @@ export default function SettingsPanel({ isOpen, onClose }: Props) {
   if (!isOpen) return null
 
   const providerOptions = settings ? resolveProviderOptions(settings) : []
+  const allModelCards = settings ? resolveAllModelCards(settings) : []
   const currentOption =
     providerOptions.find((o) => o.provider === selectedProvider) ?? providerOptions[0]
   const effectiveModel =
@@ -122,7 +129,8 @@ export default function SettingsPanel({ isOpen, onClose }: Props) {
       onClick={onClose}
     >
       <div
-        className="bg-ql-surface border border-ql-border rounded w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden"
+        data-tour="settings-modal"
+        className="bg-ql-surface border border-ql-border rounded w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
         style={{ boxShadow: 'var(--shadow-dialog)' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -361,6 +369,155 @@ export default function SettingsPanel({ isOpen, onClose }: Props) {
                   environment variables and are never exposed or stored in the browser.
                 </p>
               </div>
+
+              {/* Quantum LLM Model Cards (All 4 Providers) */}
+              <div
+                aria-label="Quantum LLM Model Cards"
+                className="space-y-3 border-t border-ql-border pt-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-ql-text-muted">
+                      Quantum Assistant Model Cards (All 4 LLM Providers)
+                    </div>
+                    <p className="text-[11px] text-ql-text-muted mt-0.5">
+                      Verified runtime guarantees and quantum-relevant capability parameters so you
+                      know when to trust tool calls, circuit edits, and mathematical explanations.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Shared Output Trust & Grounding Guarantees */}
+                <div className="rounded border border-ql-accent/30 bg-ql-accent/5 p-3 space-y-1.5 text-[11px]">
+                  <div className="font-semibold text-ql-text">
+                    Shared Quantum Output Trust Safeguards (Applied to All 4 LLMs)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-ql-text-muted">
+                    <div>
+                      <span className="font-mono text-ql-text font-medium">Deterministic T=0.0:</span>{' '}
+                      All 4 adapters decode at zero sampling temperature.
+                    </div>
+                    <div>
+                      <span className="font-mono text-ql-text font-medium">Qiskit Ground Truth:</span>{' '}
+                      Amplitudes, probabilities, and Bloch vectors come from Qiskit Aer, not LLM guesses.
+                    </div>
+                    <div>
+                      <span className="font-mono text-ql-text font-medium">HITL Mutation Gate:</span>{' '}
+                      Gate/qubit edits are validated and staged until you click Approve.
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {allModelCards.map((card) => {
+                    const profile = getQuantumModelProfile(card)
+                    const isActiveProvider = settings.llm_provider === card.provider
+                    const isSelectedCard = selectedProvider === card.provider
+                    return (
+                      <article
+                        key={`model-card-${card.provider}`}
+                        aria-label={`${card.label} Model Card`}
+                        className={`rounded border p-3 bg-ql-bg space-y-2.5 flex flex-col justify-between ${
+                          isSelectedCard
+                            ? 'border-ql-accent'
+                            : 'border-ql-border'
+                        }`}
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <h3 className="text-xs font-semibold text-ql-text">
+                                  {card.label}
+                                </h3>
+                                {isActiveProvider && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-ql-accent/15 text-ql-accent border border-ql-accent/30">
+                                    Active
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] font-mono text-ql-text-muted mt-0.5">
+                                {profile.runtime_role}
+                              </div>
+                            </div>
+                            <span
+                              className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
+                                card.configured
+                                  ? 'bg-ql-green/15 text-ql-green'
+                                  : 'bg-ql-surface-2 text-ql-text-muted'
+                              }`}
+                            >
+                              {card.configured ? 'Ready' : 'No key'}
+                            </span>
+                          </div>
+
+                          <dl className="space-y-1.5 text-[11px] border-t border-ql-border/70 pt-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <dt className="text-ql-text-muted shrink-0">Default Model</dt>
+                              <dd className="font-mono text-ql-text text-right truncate">
+                                {card.default_model} ({card.models.length} presets)
+                              </dd>
+                            </div>
+                            <div className="space-y-0.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <dt className="text-ql-text-muted">Circuit Tool-Calling</dt>
+                                <dd className="font-mono text-[10px] text-ql-accent font-semibold">
+                                  {profile.tool_calling_rating}
+                                </dd>
+                              </div>
+                              <dd className="text-[10px] text-ql-text-muted leading-snug">
+                                {profile.tool_calling_note}
+                              </dd>
+                            </div>
+                            <div className="space-y-0.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <dt className="text-ql-text-muted">Quantum Math &amp; Dirac</dt>
+                                <dd className="font-mono text-[10px] text-ql-green font-semibold">
+                                  {profile.math_formatting_rating}
+                                </dd>
+                              </div>
+                              <dd className="text-[10px] text-ql-text-muted leading-snug">
+                                {profile.math_formatting_note}
+                              </dd>
+                            </div>
+                            <div className="space-y-0.5">
+                              <dt className="text-ql-text-muted">Latency &amp; Quota</dt>
+                              <dd className="text-[10px] font-mono text-ql-text">
+                                {profile.latency_quota_profile}
+                              </dd>
+                            </div>
+                            <div className="space-y-0.5">
+                              <dt className="text-ql-text-muted">Best Quantum Use</dt>
+                              <dd className="text-[10px] text-ql-text leading-snug">
+                                {profile.best_quantum_tasks}
+                              </dd>
+                            </div>
+                            <div className="rounded bg-ql-surface px-2 py-1.5 text-[10px] text-ql-text-muted leading-snug">
+                              <span className="font-semibold text-ql-text">Trust Note: </span>
+                              {profile.trust_caveat}
+                            </div>
+                          </dl>
+                        </div>
+
+                        <div className="pt-1.5 border-t border-ql-border/70 flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-mono text-ql-text-muted truncate">
+                            {profile.deployment_scope}
+                          </span>
+                          {card.configured && !isSelectedCard && (
+                            <button
+                              type="button"
+                              onClick={() => handleSelectProvider(card.provider)}
+                              className="nav-btn text-[10px] py-0.5 px-2 shrink-0"
+                            >
+                              Select
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    )
+                  })}
+                </div>
+              </div>
             </>
           ) : null}
 
@@ -372,7 +529,23 @@ export default function SettingsPanel({ isOpen, onClose }: Props) {
         </div>
 
         {/* Footer */}
-        <div className="flex justify-end px-4 py-2.5 border-t border-ql-border bg-ql-bg shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-t border-ql-border bg-ql-bg shrink-0">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-tour="replay-tour-button"
+              onClick={() => {
+                onClose()
+                restartTour()
+              }}
+              className="nav-btn text-xs"
+            >
+              Take the tour again
+            </button>
+            <span className="text-[11px] text-ql-text-muted hidden sm:inline">
+              Revisit the interactive workspace walkthrough anytime.
+            </span>
+          </div>
           <button type="button" onClick={onClose} className="nav-btn">
             Close
           </button>

@@ -26,6 +26,7 @@ from app.db.models import (
     AgentExecutionModel,
     CircuitModel,
     ProjectModel,
+    UserModel,
 )
 
 SESSION_COOKIE_NAME = "qubitlab_session_id"
@@ -111,6 +112,44 @@ def is_ws_session_valid(db: Session, session_id: Optional[str]) -> bool:
     return row.revoked_at is None and row.expires_at >= now
 
 
+def require_authenticated_user(
+    db: Session,
+    presented_session_id: Optional[str],
+) -> tuple[str, UserModel]:
+    """
+    Validate that the caller holds a live, non-revoked, non-expired session linked
+    to a verified user account.
+    """
+    if not presented_session_id:
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "error": "AUTH_REQUIRED",
+                "message": "Authentication required. Please sign in to continue.",
+            },
+        )
+    validate_session_lifecycle(db, presented_session_id)
+    sess_row, user = repositories.get_authenticated_session_with_user(db, presented_session_id)
+    if sess_row is None or user is None:
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "error": "AUTH_REQUIRED",
+                "message": "Authentication required. Please sign in to continue.",
+            },
+        )
+    if not user.is_email_verified:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "EMAIL_NOT_VERIFIED",
+                "message": "Please verify your email address before continuing.",
+                "email": user.email,
+            },
+        )
+    return sess_row.session_id, user
+
+
 def enforce_owner_access(
     owner_session_id: Optional[str],
     presented_session_id: Optional[str],
@@ -121,6 +160,20 @@ def enforce_owner_access(
     if owner_session_id is None:
         return
     if presented_session_id != owner_session_id:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Access denied: you do not have permission to access this {resource_label}.",
+        )
+
+
+def enforce_user_owner_access(
+    owner_user_id: Optional[str],
+    caller_user_id: str,
+    *,
+    resource_label: str = "resource",
+) -> None:
+    """Strictly verify that a user-owned resource belongs to `caller_user_id`."""
+    if owner_user_id is None or owner_user_id != caller_user_id:
         raise HTTPException(
             status_code=403,
             detail=f"Access denied: you do not have permission to access this {resource_label}.",
@@ -141,16 +194,37 @@ def enforce_session_record_access(
         )
 
 
+def is_ws_circuit_authorized(
+    db: Session,
+    circuit_id: str,
+    session_id: Optional[str],
+) -> bool:
+    """Verify WebSocket caller has an active verified user session owning `circuit_id`."""
+    if not session_id or not is_ws_session_valid(db, session_id):
+        return False
+    sess, user = repositories.get_authenticated_session_with_user(db, session_id)
+    if sess is None or user is None or not user.is_email_verified:
+        return False
+    circuit = repositories.get_circuit(db, circuit_id)
+    if circuit is None:
+        return False
+    if circuit.owner_user_id != user.user_id:
+        return False
+    if circuit.project is not None and circuit.project.owner_user_id != user.user_id:
+        return False
+    return True
+
+
 def require_project_access(
     db: Session,
     project_id: str,
     presented_session_id: Optional[str],
 ) -> ProjectModel:
-    validate_session_lifecycle(db, presented_session_id)
+    _, user = require_authenticated_user(db, presented_session_id)
     project = repositories.get_project(db, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found")
-    enforce_owner_access(project.owner_session_id, presented_session_id, resource_label="project")
+    enforce_user_owner_access(project.owner_user_id, user.user_id, resource_label="project")
     return project
 
 
@@ -159,15 +233,15 @@ def require_circuit_access(
     circuit_id: str,
     presented_session_id: Optional[str],
 ) -> CircuitModel:
-    validate_session_lifecycle(db, presented_session_id)
+    _, user = require_authenticated_user(db, presented_session_id)
     circuit = repositories.get_circuit(db, circuit_id)
     if circuit is None:
         raise HTTPException(status_code=404, detail=f"Circuit '{circuit_id}' not found")
-    enforce_owner_access(circuit.owner_session_id, presented_session_id, resource_label="circuit")
+    enforce_user_owner_access(circuit.owner_user_id, user.user_id, resource_label="circuit")
     if circuit.project is not None:
-        enforce_owner_access(
-            circuit.project.owner_session_id,
-            presented_session_id,
+        enforce_user_owner_access(
+            circuit.project.owner_user_id,
+            user.user_id,
             resource_label="project",
         )
     return circuit
@@ -176,31 +250,32 @@ def require_circuit_access(
 def require_approval_access(
     db: Session,
     approval_id: str,
-    caller_session_id: str,
+    caller_session_id: Optional[str],
 ) -> tuple[AgentApprovalRequestModel, CircuitModel]:
-    validate_session_lifecycle(db, caller_session_id)
+    _, user = require_authenticated_user(db, caller_session_id)
     approval = repositories.get_agent_approval(db, approval_id)
     if approval is None:
         raise HTTPException(status_code=404, detail=f"Approval request '{approval_id}' not found")
-    enforce_session_record_access(approval.session_id, caller_session_id, resource_label="approval request")
     circuit = repositories.get_circuit(db, approval.circuit_id)
     if circuit is None:
         raise HTTPException(status_code=404, detail=f"Circuit '{approval.circuit_id}' not found")
-    if circuit.owner_session_id is not None and circuit.owner_session_id != caller_session_id:
-        raise HTTPException(status_code=403, detail="Access denied: you do not own this circuit.")
+    enforce_user_owner_access(circuit.owner_user_id, user.user_id, resource_label="circuit")
     return approval, circuit
 
 
 def require_execution_access(
     db: Session,
     execution_id: str,
-    caller_session_id: str,
+    caller_session_id: Optional[str],
 ) -> AgentExecutionModel:
-    validate_session_lifecycle(db, caller_session_id)
+    _, user = require_authenticated_user(db, caller_session_id)
     execution = repositories.get_agent_execution(db, execution_id)
     if execution is None:
         raise HTTPException(status_code=404, detail=f"Agent execution '{execution_id}' not found")
-    enforce_session_record_access(execution.session_id, caller_session_id, resource_label="agent execution")
+    circuit = repositories.get_circuit(db, execution.circuit_id)
+    if circuit is None:
+        raise HTTPException(status_code=404, detail=f"Circuit '{execution.circuit_id}' not found")
+    enforce_user_owner_access(circuit.owner_user_id, user.user_id, resource_label="agent execution")
     return execution
 
 

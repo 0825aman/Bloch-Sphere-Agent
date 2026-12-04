@@ -3,6 +3,7 @@
 
 import { useState } from 'react'
 import type { GateTypeName } from '../../types/circuit'
+import { useCircuitStore } from '../../store/circuitStore'
 import { useUIStore } from '../../store/uiStore'
 import { GATE_COLORS } from './gateColors'
 
@@ -73,6 +74,8 @@ export default function GateLibrary() {
   const [search, setSearch] = useState('')
   const [isOpen, setIsOpen] = useState(true)
   const setDraggingGate = useUIStore((s) => s.setDraggingGate)
+  const circuit = useCircuitStore((s) => s.circuit)
+  const addGate = useCircuitStore((s) => s.addGate)
 
   const handleDragStart = (e: React.DragEvent, gateType: GateTypeName) => {
     e.dataTransfer.setData('application/qubitlab-gate', gateType)
@@ -82,6 +85,25 @@ export default function GateLibrary() {
 
   const handleDragEnd = () => {
     setDraggingGate(null)
+  }
+
+  const handleClickAdd = (gateType: GateTypeName) => {
+    if (!circuit || circuit.qubits.length === 0) return
+    const needsControl = ['CNOT', 'CZ', 'CCX'].includes(gateType)
+    if (needsControl && circuit.qubits.length < 2) return
+
+    const targetQubit = needsControl ? circuit.qubits[1] : circuit.qubits[0]
+    const controlQubitId = needsControl ? circuit.qubits[0].id : undefined
+    const involvedIds = controlQubitId ? new Set([targetQubit.id, controlQubitId]) : new Set([targetQubit.id])
+    const maxStep = circuit.gates
+      .filter(
+        (g) =>
+          g.targets.some((id) => involvedIds.has(id)) ||
+          g.controls.some((id) => involvedIds.has(id)),
+      )
+      .reduce((acc, g) => Math.max(acc, g.step), -1)
+
+    addGate(gateType, targetQubit.id, maxStep + 1, controlQubitId).catch(() => {})
   }
 
   const filtered = search.trim()
@@ -97,7 +119,7 @@ export default function GateLibrary() {
     : GATE_CATALOG
 
   return (
-    <div className="flex flex-col flex-1 overflow-hidden">
+    <div data-tour="gate-library" className="flex flex-col flex-1 overflow-hidden">
       {/* Section header with collapse toggle */}
       <div className="panel-section-header">
         <button
@@ -144,10 +166,19 @@ export default function GateLibrary() {
                     return (
                       <div
                         key={entry.type}
+                        role="button"
+                        tabIndex={0}
                         draggable
                         onDragStart={(e) => handleDragStart(e, entry.type)}
                         onDragEnd={handleDragEnd}
-                        title={entry.description}
+                        onClick={() => handleClickAdd(entry.type)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            handleClickAdd(entry.type)
+                          }
+                        }}
+                        title={`${entry.description}${circuit ? ' (drag or click to add)' : ''}`}
                         className={`gate-pill w-10 h-10 ${color.bg} ${color.border} ${color.text}`}
                       >
                         {entry.label}
@@ -161,7 +192,7 @@ export default function GateLibrary() {
 
           {/* Drag hint */}
           <div className="px-3 py-2 border-t border-ql-border text-[10px] text-ql-text-muted shrink-0">
-            Drag a gate onto the circuit
+            Drag or click a gate onto the circuit
           </div>
         </>
       )}

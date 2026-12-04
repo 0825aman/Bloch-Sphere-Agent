@@ -19,6 +19,7 @@ from app.api.dependencies import (
     SESSION_COOKIE_NAME,
     extract_presented_session_id,
     generate_session_id,
+    require_authenticated_user,
     resolve_effective_llm_for_session,
 )
 from app.config import settings
@@ -34,6 +35,18 @@ class LLMModelOption(BaseModel):
     label: str
 
 
+class QuantumModelCardProfile(BaseModel):
+    runtime_role: str
+    deployment_scope: str
+    tool_calling_rating: str
+    tool_calling_note: str
+    math_formatting_rating: str
+    math_formatting_note: str
+    latency_quota_profile: str
+    best_quantum_tasks: str
+    trust_caveat: str
+
+
 class LLMProviderOption(BaseModel):
     provider: str
     label: str
@@ -41,6 +54,7 @@ class LLMProviderOption(BaseModel):
     default_model: str
     configured: bool
     models: list[LLMModelOption] = Field(default_factory=list)
+    quantum_profile: Optional[QuantumModelCardProfile] = None
 
 
 class PublicSettingsResponse(BaseModel):
@@ -158,7 +172,7 @@ def ensure_session_cookie(
     session_id, sess_row = _ensure_active_session(request, response, db)
     return SessionInfoResponse(
         session_id=session_id,
-        authenticated=True,
+        authenticated=bool(getattr(sess_row, "user_id", None)),
         expires_at=sess_row.expires_at,
     )
 
@@ -194,6 +208,7 @@ def update_llm_settings(
     db: Session = Depends(get_db),
 ) -> PublicSettingsResponse:
     """Persist a session-scoped LLM provider and model selection (never stores API keys)."""
+    session_id, _ = require_authenticated_user(db, extract_presented_session_id(request))
     provider = body.provider.lower().strip()
     if provider not in SUPPORTED_PROVIDERS:
         raise HTTPException(
@@ -228,7 +243,6 @@ def update_llm_settings(
             },
         )
 
-    session_id, _ = _ensure_active_session(request, response, db)
     repo.update_user_session_llm(
         db,
         session_id,
@@ -246,17 +260,14 @@ def reset_llm_settings(
     db: Session = Depends(get_db),
 ) -> PublicSettingsResponse:
     """Reset the caller's session LLM preference back to the server default."""
-    session_id = extract_presented_session_id(request)
-    if session_id:
-        row = repo.get_user_session(db, session_id)
-        if row is not None and row.revoked_at is None:
-            repo.update_user_session_llm(
-                db,
-                session_id,
-                provider=None,
-                model=None,
-                ttl_hours=settings.session_ttl_hours,
-            )
+    session_id, _ = require_authenticated_user(db, extract_presented_session_id(request))
+    repo.update_user_session_llm(
+        db,
+        session_id,
+        provider=None,
+        model=None,
+        ttl_hours=settings.session_ttl_hours,
+    )
     return _build_public_settings(db, session_id)
 
 
@@ -267,8 +278,9 @@ def check_llm_connectivity(
     db: Session = Depends(get_db),
 ) -> LLMHealthCheckResponse:
     """Test connectivity to the active session LLM or an explicitly specified candidate."""
+    session_id, _ = require_authenticated_user(db, extract_presented_session_id(request))
     active_provider, active_model = resolve_effective_llm_for_session(
-        db, extract_presented_session_id(request), settings
+        db, session_id, settings
     )
     target_provider = (body.provider if body and body.provider else active_provider).lower().strip()
     target_model = (
@@ -295,5 +307,6 @@ def update_simulation_settings(
     db: Session = Depends(get_db),
 ) -> PublicSettingsResponse:
     """Update auto-simulation qubit threshold clamped to configured hardware limit."""
+    session_id, _ = require_authenticated_user(db, extract_presented_session_id(request))
     settings.auto_simulate_threshold = min(body.auto_simulate_threshold, settings.max_circuit_qubits)
-    return _build_public_settings(db, extract_presented_session_id(request))
+    return _build_public_settings(db, session_id)

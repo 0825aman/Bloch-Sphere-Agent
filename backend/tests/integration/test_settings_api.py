@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from unittest.mock import patch
+import uuid
 
 from fastapi.testclient import TestClient
 
@@ -10,6 +11,18 @@ from app.config import settings
 from app.main import app
 
 client = TestClient(app)
+
+
+def _auth_session(tc: TestClient, tag: str) -> None:
+    email = f"settings_{tag}_{uuid.uuid4().hex[:8]}@example.com"
+    reg = tc.post(
+        "/api/v1/auth/register",
+        json={"full_name": f"User {tag}", "email": email, "password": "Password1"},
+    )
+    assert reg.status_code == 201
+    code = reg.json()["dev_verification_code"]
+    ver = tc.post("/api/v1/auth/verify-email", json={"email": email, "code": code})
+    assert ver.status_code == 200
 
 
 def test_get_settings_returns_no_secrets(monkeypatch):
@@ -33,6 +46,8 @@ def test_get_settings_returns_no_secrets(monkeypatch):
 
 
 def test_settings_llm_check_endpoint():
+    authed = TestClient(app)
+    _auth_session(authed, "chk")
     mock_result = {
         "provider": "groq",
         "reachable": True,
@@ -41,7 +56,7 @@ def test_settings_llm_check_endpoint():
         "message": "Groq API is reachable.",
     }
     with patch("app.core.agent.providers.ProviderFactory.check_connectivity", return_value=mock_result):
-        res = client.post("/api/v1/settings/llm/check")
+        res = authed.post("/api/v1/settings/llm/check")
 
     assert res.status_code == 200
     data = res.json()
@@ -64,12 +79,22 @@ def test_put_and_delete_settings_llm_isolates_sessions(monkeypatch):
 
     session_a = TestClient(app)
     session_b = TestClient(app)
+    _auth_session(session_a, "a")
+    _auth_session(session_b, "b")
 
     init_a = session_a.get("/api/v1/settings")
     assert init_a.status_code == 200
     body_a = init_a.json()
     assert body_a["default_llm_provider"] == settings.llm_provider
     providers = {item["provider"]: item for item in body_a["available_llms"]}
+    assert set(providers.keys()) == {"groq", "openrouter", "watsonx", "ollama"}
+    for provider_key, item in providers.items():
+        qp = item.get("quantum_profile")
+        assert qp is not None, f"Missing quantum_profile for {provider_key}"
+        assert qp["tool_calling_rating"]
+        assert qp["math_formatting_rating"]
+        assert qp["best_quantum_tasks"]
+        assert qp["trust_caveat"]
     assert providers["groq"]["configured"] is True
     assert providers["openrouter"]["configured"] is True
     assert providers["watsonx"]["configured"] is False
@@ -151,15 +176,18 @@ def test_put_settings_llm_validation_rejects_bad_inputs(monkeypatch):
     monkeypatch.setattr(settings, "watsonx_project_id", "")
     monkeypatch.setattr(settings, "groq_api_key", "gsk_test_groq_key")
 
-    res_excluded = client.put("/api/v1/settings/llm", json={"provider": "gemini"})
+    authed = TestClient(app)
+    _auth_session(authed, "val")
+
+    res_excluded = authed.put("/api/v1/settings/llm", json={"provider": "gemini"})
     assert res_excluded.status_code == 422
     assert res_excluded.json()["detail"]["error"] == "INVALID_LLM_PROVIDER"
 
-    res_unconf = client.put("/api/v1/settings/llm", json={"provider": "watsonx"})
+    res_unconf = authed.put("/api/v1/settings/llm", json={"provider": "watsonx"})
     assert res_unconf.status_code == 422
     assert res_unconf.json()["detail"]["error"] == "PROVIDER_NOT_CONFIGURED"
 
-    res_bad_model = client.put(
+    res_bad_model = authed.put(
         "/api/v1/settings/llm",
         json={"provider": "groq", "model": "bad model name!"},
     )

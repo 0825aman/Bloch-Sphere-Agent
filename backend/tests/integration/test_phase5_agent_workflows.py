@@ -16,6 +16,20 @@ from app.main import app
 client = TestClient(app)
 
 
+def _auth_headers(tag: str) -> dict[str, str]:
+    tc = TestClient(app)
+    email = f"p5wf_{tag}_{uuid.uuid4().hex[:8]}@example.com"
+    reg = tc.post(
+        "/api/v1/auth/register",
+        json={"full_name": f"User {tag}", "email": email, "password": "Password1"},
+    )
+    assert reg.status_code == 201
+    code = reg.json()["dev_verification_code"]
+    ver = tc.post("/api/v1/auth/verify-email", json={"email": email, "code": code})
+    assert ver.status_code == 200
+    return {"X-Session-ID": ver.json()["session_id"]}
+
+
 class _ScriptedFakeModel:
     """Mock LLM returning predetermined AIMessage tool calls and final replies."""
 
@@ -32,7 +46,7 @@ class _ScriptedFakeModel:
 
 
 def test_workflow_a_readonly_strips_think_tags_and_creates_no_approval():
-    headers = {"X-Session-ID": f"wf-a-{uuid.uuid4().hex[:8]}"}
+    headers = _auth_headers("wfa")
     cid = client.post(
         "/api/v1/circuit",
         json={"name": "Workflow A", "num_qubits": 1},
@@ -85,9 +99,9 @@ def test_workflow_a_readonly_strips_think_tags_and_creates_no_approval():
 
 
 def test_workflow_b_write_proposal_approval_replay_prevention_and_ws_sync():
-    sid = f"wf-b-{uuid.uuid4().hex[:8]}"
-    headers = {"X-Session-ID": sid}
-    other_headers = {"X-Session-ID": f"wf-b-intruder-{uuid.uuid4().hex[:8]}"}
+    headers = _auth_headers("wfb")
+    sid = headers["X-Session-ID"]
+    other_headers = _auth_headers("wfb-intruder")
     cid = client.post(
         "/api/v1/circuit",
         json={"name": "Bell Build", "num_qubits": 2},
@@ -196,7 +210,7 @@ def test_workflow_b_write_proposal_approval_replay_prevention_and_ws_sync():
 
 
 def test_workflow_c_rejection_and_workflow_d_stale_conflict():
-    headers = {"X-Session-ID": f"wf-cd-{uuid.uuid4().hex[:8]}"}
+    headers = _auth_headers("wfcd")
     cid = client.post(
         "/api/v1/circuit",
         json={"name": "Reject & Stale", "num_qubits": 2},
@@ -281,7 +295,7 @@ def test_workflow_c_rejection_and_workflow_d_stale_conflict():
 
 
 def test_agent_llm_unavailable_logs_safe_activity_without_leaking_keys():
-    headers = {"X-Session-ID": f"wf-fail-{uuid.uuid4().hex[:8]}"}
+    headers = _auth_headers("wffail")
     cid = client.post(
         "/api/v1/circuit",
         json={"name": "Offline Fallback", "num_qubits": 1},

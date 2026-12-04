@@ -29,6 +29,14 @@ def override_get_db():
 def setup_test_db():
     Base.metadata.create_all(bind=engine_test)
     app.dependency_overrides[get_db] = override_get_db
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"full_name": "Mutations Tester", "email": "mutations_api@example.com", "password": "Password1"},
+    )
+    assert reg.status_code == 201
+    code = reg.json()["dev_verification_code"]
+    ver = client.post("/api/v1/auth/verify-email", json={"email": "mutations_api@example.com", "code": code})
+    assert ver.status_code == 200
     yield
     Base.metadata.drop_all(bind=engine_test)
     app.dependency_overrides.clear()

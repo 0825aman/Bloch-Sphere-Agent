@@ -76,6 +76,8 @@ def test_alembic_fresh_upgrade_head_single_branch(tmp_path: Path):
     eng = create_engine(f"sqlite:///{fresh_db.as_posix()}")
     tables = set(inspect(eng).get_table_names())
     assert {
+        "users",
+        "email_verification_tokens",
         "projects",
         "circuits",
         "circuit_history",
@@ -85,6 +87,13 @@ def test_alembic_fresh_upgrade_head_single_branch(tmp_path: Path):
         "agent_executions",
         "user_sessions",
     }.issubset(tables)
+    assert {"owner_user_id", "description"}.issubset(
+        {c["name"] for c in inspect(eng).get_columns("projects")}
+    )
+    assert "user_id" in {c["name"] for c in inspect(eng).get_columns("user_sessions")}
+    command.downgrade(cfg, "0006_session_llm_preferences")
+    assert "users" not in set(inspect(eng).get_table_names())
+    command.upgrade(cfg, "head")
     eng.dispose()
 
 
@@ -193,3 +202,57 @@ def test_ownership_enforcement_guards():
     with pytest.raises(HTTPException) as exc3:
         enforce_session_record_access("sess-a", "sess-b")
     assert exc3.value.status_code == 403
+
+
+def test_alembic_0008_user_onboarding_backfills_existing_users(tmp_path: Path):
+    """Existing users created prior to 0008 backfill to TRUE; new users default to FALSE."""
+    from sqlalchemy import text
+
+    db_file = tmp_path / "onboarding_mig.db"
+    db_url = f"sqlite:///{db_file.as_posix()}"
+    backend_dir = Path(__file__).resolve().parents[2]
+    cfg = Config(str(backend_dir / "alembic.ini"))
+    cfg.set_main_option("script_location", str(backend_dir / "app/db/migrations"))
+    cfg.set_main_option("sqlalchemy.url", db_url)
+
+    command.upgrade(cfg, "0007_auth_users_and_projects")
+    eng = create_engine(db_url)
+    try:
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO users (user_id, email, full_name, auth_provider, is_email_verified) "
+                    "VALUES ('usr_legacy', 'legacy@quantum.dev', 'Legacy User', 'email', 1)"
+                )
+            )
+
+        command.upgrade(cfg, "head")
+        assert "has_completed_onboarding" in {
+            c["name"] for c in inspect(eng).get_columns("users")
+        }
+
+        with eng.begin() as conn:
+            legacy_val = conn.execute(
+                text("SELECT has_completed_onboarding FROM users WHERE user_id = 'usr_legacy'")
+            ).scalar_one()
+            assert bool(legacy_val) is True
+
+            # Insert new user relying on server default -> must start with FALSE (0)
+            conn.execute(
+                text(
+                    "INSERT INTO users (user_id, email, full_name, auth_provider, is_email_verified) "
+                    "VALUES ('usr_fresh', 'fresh@quantum.dev', 'Fresh User', 'email', 1)"
+                )
+            )
+            fresh_val = conn.execute(
+                text("SELECT has_completed_onboarding FROM users WHERE user_id = 'usr_fresh'")
+            ).scalar_one()
+            assert bool(fresh_val) is False
+
+        command.downgrade(cfg, "0007_auth_users_and_projects")
+        assert "has_completed_onboarding" not in {
+            c["name"] for c in inspect(eng).get_columns("users")
+        }
+        command.upgrade(cfg, "head")
+    finally:
+        eng.dispose()

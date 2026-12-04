@@ -51,9 +51,12 @@ def get_db():
 
 _SQLITE_COMPAT_COLUMNS: dict[str, dict[str, str]] = {
     "projects": {
+        "description": "TEXT",
+        "owner_user_id": "VARCHAR",
         "owner_session_id": "VARCHAR",
     },
     "circuits": {
+        "owner_user_id": "VARCHAR",
         "owner_session_id": "VARCHAR",
     },
     "execution_runs": {
@@ -65,14 +68,18 @@ _SQLITE_COMPAT_COLUMNS: dict[str, dict[str, str]] = {
         "run_id": "VARCHAR",
     },
     "user_sessions": {
+        "user_id": "VARCHAR",
         "llm_provider": "VARCHAR",
         "llm_model": "VARCHAR",
+    },
+    "users": {
+        "has_completed_onboarding": "BOOLEAN NOT NULL DEFAULT 0",
     },
 }
 
 
 def ensure_sqlite_compat_columns(target_engine: Engine) -> None:
-    """Add nullable columns introduced in later phases to pre-existing SQLite tables."""
+    """Add nullable/compat columns introduced in later phases to pre-existing SQLite tables."""
     if target_engine.dialect.name != "sqlite":
         return
 
@@ -97,6 +104,9 @@ def ensure_sqlite_compat_columns(target_engine: Engine) -> None:
                     conn.execute(
                         text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}")
                     )
+                    # Backfill pre-existing accounts to completed so legacy users are not forced into the tour.
+                    if table_name == "users" and col_name == "has_completed_onboarding":
+                        conn.execute(text("UPDATE users SET has_completed_onboarding = 1"))
 
 
 _COMPAT_INDEX_SQL: tuple[str, ...] = (
@@ -127,6 +137,8 @@ def ping_database(target_engine: Engine = engine) -> bool:
 
 def create_tables() -> None:
     """Create all tables (used on startup; Alembic manages migrations in production)."""
+    import app.db.models  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    ensure_sqlite_compat_columns(engine)
     ensure_sqlite_compat_columns(engine)
     ensure_compat_indexes(engine)

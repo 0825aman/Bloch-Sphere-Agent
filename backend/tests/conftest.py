@@ -18,6 +18,28 @@ os.environ["AGENT_CHECKPOINT_DB_PATH"] = str(_TEST_DB)
 os.environ.setdefault("AGENT_MAX_REQUESTS_PER_DAY_GLOBAL", "500")
 os.environ.setdefault("AGENT_MAX_REQUESTS_PER_USER_PER_HOUR", "100")
 
+# Isolate offline unit/integration tests from real SMTP, Google OAuth, and live LLM keys in backend/.env.
+if os.getenv("RUN_AGENT_EVAL", "").strip() != "1":
+    for _env_key, _env_val in (
+        ("ENVIRONMENT", "development"),
+        ("ENABLE_API_DOCS", "true"),
+        ("COOKIE_SECURE", "false"),
+        ("SMTP_HOST", ""),
+        ("SMTP_USERNAME", ""),
+        ("SMTP_PASSWORD", ""),
+        ("SMTP_FROM_EMAIL", ""),
+        ("GOOGLE_CLIENT_ID", ""),
+        ("GOOGLE_CLIENT_SECRET", ""),
+        ("GOOGLE_REDIRECT_URI", ""),
+        ("GROQ_API_KEY", ""),
+        ("OPENROUTER_API_KEY", ""),
+        ("WATSONX_API_KEY", ""),
+        ("WATSONX_PROJECT_ID", ""),
+        ("OPENAI_API_KEY", ""),
+        ("GEMINI_API_KEY", ""),
+    ):
+        os.environ[_env_key] = _env_val
+
 for _suffix in ("", "-wal", "-shm"):
     _candidate = Path(f"{_TEST_DB}{_suffix}")
     if _candidate.exists():

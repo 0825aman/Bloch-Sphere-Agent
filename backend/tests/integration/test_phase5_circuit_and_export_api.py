@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 
 from fastapi.testclient import TestClient
 
@@ -11,8 +12,22 @@ from app.main import app
 client = TestClient(app)
 
 
+def _auth_headers(tag: str) -> dict[str, str]:
+    tc = TestClient(app)
+    email = f"p5ce_{tag}_{uuid.uuid4().hex[:8]}@example.com"
+    reg = tc.post(
+        "/api/v1/auth/register",
+        json={"full_name": f"User {tag}", "email": email, "password": "Password1"},
+    )
+    assert reg.status_code == 201
+    code = reg.json()["dev_verification_code"]
+    ver = tc.post("/api/v1/auth/verify-email", json={"email": email, "code": code})
+    assert ver.status_code == 200
+    return {"X-Session-ID": ver.json()["session_id"]}
+
+
 def test_version_pagination_semantic_compare_and_non_destructive_restore():
-    headers = {"X-Session-ID": "sess-version-test"}
+    headers = _auth_headers("restore")
     create_res = client.post(
         "/api/v1/circuit",
         json={"name": "Restore Flow", "num_qubits": 2},
@@ -91,8 +106,8 @@ def test_version_pagination_semantic_compare_and_non_destructive_restore():
 
 
 def test_ownership_isolation_and_exports_without_llm():
-    owner_h = {"X-Session-ID": "owner-alpha"}
-    other_h = {"X-Session-ID": "intruder-beta"}
+    owner_h = _auth_headers("owner")
+    other_h = _auth_headers("intruder")
 
     res = client.post(
         "/api/v1/circuit",
@@ -102,9 +117,9 @@ def test_ownership_isolation_and_exports_without_llm():
     assert res.status_code == 201
     cid = res.json()["circuit_id"]
 
-    # Other session and unauthenticated caller get 403
+    # Other authenticated user gets 403 and unauthenticated caller gets 401
     assert client.get(f"/api/v1/circuit/{cid}", headers=other_h).status_code == 403
-    assert client.get(f"/api/v1/circuit/{cid}").status_code == 403
+    assert client.get(f"/api/v1/circuit/{cid}").status_code == 401
     assert client.get(f"/api/v1/export/{cid}/circuit?format=openqasm2", headers=other_h).status_code == 403
 
     # Owner adds H + CNOT, simulates, and exports QASM2, QASM3, CSV, Report

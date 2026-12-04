@@ -9,7 +9,10 @@
  */
 
 import { useState, useEffect, useRef } from 'react'
+import { useAuthStore } from '../../store/authStore'
 import { useCircuitStore } from '../../store/circuitStore'
+import { useProjectStore } from '../../store/projectStore'
+import { useTourStore } from '../../store/tourStore'
 import { useUIStore, type PlatformView, type ThemeMode } from '../../store/uiStore'
 import { useMultiSimStore } from '../../store/multiSimStore'
 import { PLATFORM_RESOURCES, GATE_REFERENCE_ROWS } from '../../data/platformResources'
@@ -19,6 +22,7 @@ import SettingsPanel from '../settings/SettingsPanel'
 const NAV_ITEMS: { key: PlatformView; label: string }[] = [
   { key: 'home', label: 'Home' },
   { key: 'composer', label: 'Composer' },
+  { key: 'projects', label: 'Create Project' },
   { key: 'workloads', label: 'Workloads' },
   { key: 'learn', label: 'Learn & Docs' },
 ]
@@ -37,6 +41,15 @@ const THEME_LABEL: Record<ThemeMode, string> = {
 
 export default function TopNav() {
   const { circuit, isSaving, undo, error } = useCircuitStore()
+  const { user, logout } = useAuthStore()
+  const {
+    projects,
+    activeProjectId,
+    activeProjectDetail,
+    selectProject,
+    openCircuitInProject,
+    resetAll: resetProjects,
+  } = useProjectStore()
   const {
     activeView,
     setActiveView,
@@ -47,14 +60,17 @@ export default function TopNav() {
     isLeftPanelOpen,
     isRightPanelOpen,
     isBottomPanelOpen,
+    isSettingsOpen,
+    isMobileMenuOpen,
     toggleLeftPanel,
     toggleRightPanel,
     toggleBottomPanel,
+    setSettingsOpen,
+    setMobileMenuOpen,
   } = useUIStore()
   const { runSimulation, isRunning, clearResults } = useMultiSimStore()
+  const restartTour = useTourStore((s) => s.restart)
 
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false)
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   const searchBoxRef = useRef<HTMLDivElement>(null)
 
@@ -72,7 +88,7 @@ export default function TopNav() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setIsMobileMenuOpen(false)
+        setMobileMenuOpen(false)
         setIsSearchOpen(false)
       }
     }
@@ -164,7 +180,11 @@ export default function TopNav() {
             </button>
 
             {/* Primary desktop navigation */}
-            <nav className="hidden md:flex items-center h-12" aria-label="Primary navigation">
+            <nav
+              data-tour="nav-tabs"
+              className="hidden md:flex items-center h-12"
+              aria-label="Primary navigation"
+            >
               {NAV_ITEMS.map((item) => {
                 const isActive = activeView === item.key
                 return (
@@ -261,21 +281,57 @@ export default function TopNav() {
               {THEME_LABEL[themeMode]}
             </button>
 
+            {/* Quick tour replay button */}
+            <button
+              type="button"
+              onClick={() => restartTour()}
+              className="nav-btn hidden sm:inline-flex items-center gap-1"
+              title="Take the onboarding tour again"
+              aria-label="Replay tour"
+            >
+              ? Tour
+            </button>
+
             {/* Settings modal trigger */}
             <button
               type="button"
+              data-tour="settings-button"
               className="nav-btn"
-              onClick={() => setIsSettingsOpen(true)}
+              onClick={() => setSettingsOpen(true)}
               title="Application, appearance, and LLM provider settings"
             >
               ⚙ Settings
             </button>
 
+            {user && (
+              <div className="hidden sm:flex items-center gap-1.5 pl-1 border-l border-ql-border">
+                <span
+                  className="text-[11px] font-mono text-ql-text-muted max-w-[130px] truncate"
+                  title={`${user.full_name} (${user.email})`}
+                >
+                  {user.full_name}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    logout()
+                      .then(() => resetProjects())
+                      .catch(() => {})
+                  }}
+                  className="nav-btn text-[11px]"
+                  title="Sign out of QubitLab"
+                >
+                  Sign Out
+                </button>
+              </div>
+            )}
+
             {/* Mobile navigation drawer button */}
             <button
               type="button"
+              data-tour="mobile-nav-button"
               className="nav-btn md:hidden"
-              onClick={() => setIsMobileMenuOpen((v) => !v)}
+              onClick={() => setMobileMenuOpen(!isMobileMenuOpen)}
               aria-expanded={isMobileMenuOpen}
               aria-controls="mobile-platform-nav"
               aria-label="Toggle navigation menu"
@@ -289,6 +345,7 @@ export default function TopNav() {
         {isMobileMenuOpen && (
           <nav
             id="mobile-platform-nav"
+            data-tour="mobile-nav-drawer"
             className="md:hidden px-4 py-3 border-b border-ql-border bg-ql-bg space-y-2"
             aria-label="Mobile navigation"
           >
@@ -302,7 +359,7 @@ export default function TopNav() {
                     aria-current={isActive ? 'page' : undefined}
                     onClick={() => {
                       setActiveView(item.key)
-                      setIsMobileMenuOpen(false)
+                      setMobileMenuOpen(false)
                     }}
                     className={`px-3 py-2 rounded text-left text-xs font-medium ${
                       isActive
@@ -316,6 +373,19 @@ export default function TopNav() {
               })}
             </div>
             <div className="flex items-center justify-between pt-2 border-t border-ql-border">
+              <span className="text-xs text-ql-text-muted">Onboarding Tour</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false)
+                  restartTour()
+                }}
+                className="nav-btn text-xs"
+              >
+                Take the tour again
+              </button>
+            </div>
+            <div className="flex items-center justify-between pt-2 border-t border-ql-border">
               <span className="text-xs text-ql-text-muted">Appearance</span>
               <button
                 type="button"
@@ -325,14 +395,78 @@ export default function TopNav() {
                 {THEME_LABEL[themeMode]}
               </button>
             </div>
+            {user && (
+              <div className="flex items-center justify-between pt-2 border-t border-ql-border">
+                <span className="text-xs font-mono text-ql-text-muted truncate max-w-[180px]">
+                  {user.email}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false)
+                    logout()
+                      .then(() => resetProjects())
+                      .catch(() => {})
+                  }}
+                  className="nav-btn text-xs"
+                >
+                  Sign Out
+                </button>
+              </div>
+            )}
           </nav>
         )}
 
         {/* ── Tier 2: Composer Workbench Sub-bar ── */}
         {activeView === 'composer' && (
           <div className="flex flex-wrap items-center gap-2 px-4 py-1.5 bg-ql-surface">
-            {/* Circuit name + save indicator + status badge */}
-            <div className="flex items-center gap-2 mr-auto min-w-0">
+            {/* Project & Circuit context + save indicator + status badge */}
+            <div className="flex items-center gap-2 mr-auto min-w-0 flex-wrap">
+              {projects.length > 0 && (
+                <div className="flex items-center gap-1">
+                  <span className="text-[11px] text-ql-text-muted hidden lg:inline">Project:</span>
+                  <select
+                    aria-label="Active project"
+                    value={activeProjectId ?? ''}
+                    onChange={(e) => {
+                      const nextPid = e.target.value
+                      if (nextPid) {
+                        selectProject(nextPid, user?.user_id ?? null).catch(() => {})
+                      }
+                    }}
+                    className="h-7 max-w-[150px] px-2 rounded bg-ql-bg border border-ql-border text-xs text-ql-text focus:outline-none focus:border-ql-accent"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.project_id} value={p.project_id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {activeProjectDetail && activeProjectDetail.circuits.length > 0 && (
+                <select
+                  aria-label="Active circuit in project"
+                  value={circuit?.circuit_id ?? ''}
+                  onChange={(e) => {
+                    const nextCid = e.target.value
+                    if (nextCid && activeProjectId) {
+                      openCircuitInProject(activeProjectId, nextCid, user?.user_id ?? null).catch(
+                        () => {},
+                      )
+                    }
+                  }}
+                  className="h-7 max-w-[160px] px-2 rounded bg-ql-bg border border-ql-border text-xs font-medium text-ql-text focus:outline-none focus:border-ql-accent"
+                >
+                  {activeProjectDetail.circuits.map((c) => (
+                    <option key={c.circuit_id} value={c.circuit_id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <span className="text-ql-text text-xs font-semibold truncate max-w-[180px]">
                 {circuit?.name ?? 'No circuit'}
               </span>
@@ -406,6 +540,7 @@ export default function TopNav() {
               {/* Run */}
               <button
                 type="button"
+                data-tour="run-button"
                 className="nav-btn-primary"
                 onClick={handleRun}
                 disabled={!circuit || isRunning}
@@ -420,7 +555,7 @@ export default function TopNav() {
 
       <SettingsPanel
         isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
+        onClose={() => setSettingsOpen(false)}
       />
     </>
   )

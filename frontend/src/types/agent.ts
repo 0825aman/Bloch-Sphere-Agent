@@ -152,6 +152,7 @@ export interface ApprovalDecisionResponse {
 
 export interface AgentChatRequest {
   circuit_id: string
+  project_id?: string
   circuit_version?: number
   message: string
   thread_id?: string
@@ -193,6 +194,18 @@ export interface LLMModelOption {
   label: string
 }
 
+export interface QuantumModelCardProfile {
+  runtime_role: string
+  deployment_scope: string
+  tool_calling_rating: string
+  tool_calling_note: string
+  math_formatting_rating: string
+  math_formatting_note: string
+  latency_quota_profile: string
+  best_quantum_tasks: string
+  trust_caveat: string
+}
+
 export interface LLMProviderOption {
   provider: string
   label: string
@@ -200,6 +213,7 @@ export interface LLMProviderOption {
   default_model: string
   configured: boolean
   models: LLMModelOption[]
+  quantum_profile?: QuantumModelCardProfile | null
 }
 
 export interface PublicSettings {

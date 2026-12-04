@@ -336,4 +336,22 @@ describe('Design system UI-UX, themes, and navigation', () => {
     })
     expect(useSettingsStore.getState().settings?.llm_model).toBe('openai/gpt-oss-20b')
   })
+
+  it('renders quantum capability model cards for all 4 LLM providers inside SettingsPanel', () => {
+    render(<SettingsPanel isOpen onClose={() => {}} />)
+
+    const cardsRegion = screen.getByLabelText('Quantum LLM Model Cards')
+    expect(cardsRegion).toBeInTheDocument()
+    expect(
+      screen.getByText(/Shared Quantum Output Trust Safeguards/i),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Qiskit Ground Truth:/i)).toBeInTheDocument()
+
+    expect(screen.getByLabelText('Groq Cloud Model Card')).toBeInTheDocument()
+    expect(screen.getByLabelText('OpenRouter Model Card')).toBeInTheDocument()
+    expect(screen.getByLabelText('IBM watsonx.ai Model Card')).toBeInTheDocument()
+    expect(screen.getByLabelText('Ollama (Local Dev) Model Card')).toBeInTheDocument()
+    expect(screen.getAllByText('Circuit Tool-Calling')).toHaveLength(4)
+    expect(screen.getAllByText(/Quantum Math/i)).toHaveLength(4)
+  })
 })

@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react'
 import { useAgentStore } from '../../store/agentStore'
 import { useCircuitStore } from '../../store/circuitStore'
 import { useMultiSimStore } from '../../store/multiSimStore'
+import { useProjectStore } from '../../store/projectStore'
 import { useSettingsStore } from '../../store/settingsStore'
 import { useUIStore } from '../../store/uiStore'
 import { resolveProviderOptions } from '../../utils/llmCatalog'
@@ -18,6 +19,7 @@ import MessageList from './MessageList'
 
 export default function AgentChat() {
   const circuit = useCircuitStore((s) => s.circuit)
+  const activeProjectDetail = useProjectStore((s) => s.activeProjectDetail)
   const { selectedGateId, selectedQubitId } = useUIStore()
   const selectedQubitIndex = useMultiSimStore((s) => s.selectedQubitIndex)
   const { settings, isUpdatingLLM, fetchSettings, updateLLM } = useSettingsStore()
@@ -39,6 +41,7 @@ export default function AgentChat() {
     rejectProposal,
     clearError,
     clearApprovalError,
+    reset: resetAgent,
   } = useAgentStore()
 
   const [showSummary, setShowSummary] = useState(false)
@@ -62,8 +65,10 @@ export default function AgentChat() {
   useEffect(() => {
     if (circuitId) {
       loadHistory(circuitId).catch(() => {})
+    } else {
+      resetAgent()
     }
-  }, [circuitId, loadHistory])
+  }, [circuitId, loadHistory, resetAgent])
 
   const effectiveSelectedQubit =
     selectedQubitId ?? circuit?.qubits[selectedQubitIndex]?.id ?? null
@@ -71,6 +76,7 @@ export default function AgentChat() {
   const handleSend = (text: string) => {
     if (!circuit) return
     sendMessage(circuit.circuit_id, text, {
+      projectId: circuit.project_id,
       circuitVersion: circuit.version,
       selectedQubit: effectiveSelectedQubit,
       selectedGateId,
@@ -110,6 +116,14 @@ export default function AgentChat() {
       <div className="flex items-center justify-between px-3 py-1.5 border-b border-ql-border bg-ql-surface shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs font-semibold text-ql-text">AI Agent</span>
+          {activeProjectDetail && (
+            <span
+              className="text-[10px] font-mono text-ql-accent px-1.5 py-0.5 rounded bg-ql-accent/10 border border-ql-accent/30 truncate max-w-[120px]"
+              title={`Scoped to project: ${activeProjectDetail.project.name}`}
+            >
+              {activeProjectDetail.project.name}
+            </span>
+          )}
           {settings && (
             <button
               type="button"

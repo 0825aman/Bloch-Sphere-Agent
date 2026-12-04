@@ -172,3 +172,30 @@ export function restoreCircuitVersion(
     method: 'POST',
   })
 }
+
+export function deleteCircuit(
+  circuitId: string,
+): Promise<{ deleted: boolean; circuit_id: string }> {
+  return request<{ deleted: boolean; circuit_id: string }>(`${BASE}/${circuitId}`, {
+    method: 'DELETE',
+  })
+}
+
+export function clearCircuitHistory(
+  circuitId: string,
+): Promise<{ deleted: boolean; circuit_id: string; deleted_count: number }> {
+  return request<{ deleted: boolean; circuit_id: string; deleted_count: number }>(
+    `${BASE}/${circuitId}/history`,
+    { method: 'DELETE' },
+  )
+}
+
+export function deleteCircuitHistoryEntry(
+  circuitId: string,
+  mutationId: string,
+): Promise<{ deleted: boolean; circuit_id: string; mutation_id: string }> {
+  return request<{ deleted: boolean; circuit_id: string; mutation_id: string }>(
+    `${BASE}/${circuitId}/history/${mutationId}`,
+    { method: 'DELETE' },
+  )
+}

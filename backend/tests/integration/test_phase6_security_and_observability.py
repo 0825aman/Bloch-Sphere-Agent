@@ -43,11 +43,25 @@ def test_security_headers_correlation_id_and_health_probes(monkeypatch):
         assert "realtime" in mdata
 
 
+def _register_and_login(client: TestClient, tag: str) -> str:
+    email = f"p6sec_{tag}_{uuid.uuid4().hex[:8]}@example.com"
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"full_name": f"Sec {tag}", "email": email, "password": "Password1"},
+    )
+    assert reg.status_code == 201
+    code = reg.json()["dev_verification_code"]
+    ver = client.post("/api/v1/auth/verify-email", json={"email": email, "code": code})
+    assert ver.status_code == 200
+    return ver.json()["session_id"]
+
+
 def test_request_body_size_limit_and_http_rate_limit(monkeypatch):
     client = TestClient(app)
+    sid = _register_and_login(client, "rl")
     monkeypatch.setattr(settings, "max_request_body_bytes", 256)
     huge_payload = {"name": "A" * 1024, "num_qubits": 1}
-    res_big = client.post("/api/v1/circuit", json=huge_payload)
+    res_big = client.post("/api/v1/circuit", json=huge_payload, headers={"X-Session-ID": sid})
     assert res_big.status_code == 413
     assert res_big.json()["error"] == "PAYLOAD_TOO_LARGE"
 
@@ -55,7 +69,6 @@ def test_request_body_size_limit_and_http_rate_limit(monkeypatch):
     http_rate_limiter.reset()
     monkeypatch.setattr(settings, "http_rate_limit_per_minute", 3)
     try:
-        sid = f"rl-{uuid.uuid4().hex[:8]}"
         for _ in range(3):
             ok = client.post(
                 "/api/v1/circuit",
@@ -77,9 +90,7 @@ def test_request_body_size_limit_and_http_rate_limit(monkeypatch):
 
 def test_session_lifecycle_revocation_and_expiration():
     with TestClient(app) as client:
-        sess_res = client.post("/api/v1/settings/session")
-        assert sess_res.status_code == 200
-        sid = sess_res.json()["session_id"]
+        sid = _register_and_login(client, "life1")
 
         created = client.post(
             "/api/v1/circuit",
@@ -103,9 +114,8 @@ def test_session_lifecycle_revocation_and_expiration():
                 pass
         assert ws_exc.value.code == 1008
 
-        # Mint another session and manually expire it in DB -> 401 SESSION_EXPIRED
-        sess2_res = client.post("/api/v1/settings/session")
-        sid2 = sess2_res.json()["session_id"]
+        # Mint another authenticated session and manually expire it in DB -> 401 SESSION_EXPIRED
+        sid2 = _register_and_login(client, "life2")
         c2 = client.post(
             "/api/v1/circuit",
             json={"name": "Exp Test", "num_qubits": 1},
@@ -150,7 +160,8 @@ def test_readiness_returns_503_when_database_unavailable_and_json_logging(monkey
             assert djson["checks"]["database"] == "unavailable"
 
         # Structured JSON log emission includes X-Request-ID correlation across operations
-        headers = {"X-Session-ID": f"obs-{uuid.uuid4().hex[:8]}", "X-Request-ID": "trace-obs-999"}
+        obs_sid = _register_and_login(client, "obs")
+        headers = {"X-Session-ID": obs_sid, "X-Request-ID": "trace-obs-999"}
         c = client.post("/api/v1/circuit", json={"name": "Obs Test", "num_qubits": 1}, headers=headers)
         cid = c.json()["circuit_id"]
         client.post(

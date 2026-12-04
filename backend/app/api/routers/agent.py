@@ -36,15 +36,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
-    SESSION_COOKIE_NAME,
     extract_presented_session_id,
     extract_ws_session_id,
-    is_ws_session_valid,
+    is_ws_circuit_authorized,
     require_approval_access,
+    require_authenticated_user,
     require_circuit_access,
     require_execution_access,
     resolve_effective_llm_for_session,
-    resolve_session_id,
 )
 from app.api.ws import manager as ws_manager
 from app.config import settings
@@ -71,6 +70,7 @@ router = APIRouter(prefix="/agent", tags=["agent"])
 
 class AgentChatRequest(BaseModel):
     circuit_id: str
+    project_id: Optional[str] = None
     circuit_version: Optional[int] = None
     message: str
     thread_id: Optional[str] = None
@@ -133,12 +133,6 @@ class ApprovalDecisionRequest(BaseModel):
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
-
-def _resolve_chat_session_id(request: Request) -> tuple[str, bool]:
-    explicit = extract_presented_session_id(request)
-    if explicit:
-        return explicit, False
-    return str(uuid.uuid4()), True
 
 
 def _serialize_execution_summary(row: Any) -> dict[str, Any]:
@@ -224,8 +218,17 @@ async def agent_chat(
             detail={"error": "INVALID_MESSAGE", "message": str(exc)},
         ) from exc
 
-    presented = extract_presented_session_id(request)
-    circuit_model = require_circuit_access(db, body.circuit_id, presented)
+    session_id, _ = require_authenticated_user(db, extract_presented_session_id(request))
+    circuit_model = require_circuit_access(db, body.circuit_id, session_id)
+
+    if body.project_id is not None and circuit_model.project_id != body.project_id:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "PROJECT_MISMATCH",
+                "message": "The active circuit does not belong to the selected project.",
+            },
+        )
 
     if body.circuit_version is not None and circuit_model.version != body.circuit_version:
         raise HTTPException(
@@ -238,16 +241,6 @@ async def agent_chat(
                 ),
                 "current_version": circuit_model.version,
             },
-        )
-
-    session_id, is_new_session = _resolve_chat_session_id(request)
-    if is_new_session:
-        response.set_cookie(
-            key=SESSION_COOKIE_NAME,
-            value=session_id,
-            httponly=True,
-            samesite="lax",
-            max_age=60 * 60 * 24 * 30,
         )
 
     active_provider, active_model = resolve_effective_llm_for_session(db, session_id, settings)
@@ -391,11 +384,10 @@ def get_agent_activity(
     """Retrieve chronological agent activity events for a circuit or specific execution."""
     presented = extract_presented_session_id(request)
     require_circuit_access(db, circuit_id, presented)
-    session_filter = presented if presented else None
     rows, total = repo.list_agent_activity_events(
         db,
         circuit_id,
-        session_id=session_filter,
+        session_id=None,
         execution_id=execution_id,
         limit=limit,
         offset=offset,
@@ -420,11 +412,10 @@ def list_agent_executions(
     """List traceable agent execution records for a circuit."""
     presented = extract_presented_session_id(request)
     require_circuit_access(db, circuit_id, presented)
-    session_filter = presented if presented else None
     rows, total = repo.list_agent_executions(
         db,
         circuit_id,
-        session_id=session_filter,
+        session_id=None,
         limit=limit,
         offset=offset,
     )
@@ -444,7 +435,7 @@ def get_agent_execution_detail(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Return full Source Explorer traceability record for one execution."""
-    caller_sid = resolve_session_id(request)
+    caller_sid = extract_presented_session_id(request)
     row = require_execution_access(db, execution_id, caller_sid)
     circuit_model = repo.get_circuit(db, row.circuit_id)
     current_ver = circuit_model.version if circuit_model else row.circuit_version_start
@@ -476,11 +467,10 @@ def list_approvals(
     # Mark any pending approvals from older circuit versions as invalidated automatically
     repo.invalidate_stale_pending_approvals(db, circuit_id, circuit_model.version)
 
-    session_filter = presented if presented else None
     rows = repo.list_agent_approvals(
         db,
         circuit_id,
-        session_id=session_filter,
+        session_id=None,
         status=status,
     )
     return {
@@ -502,7 +492,7 @@ async def approve_action(
     circuit mutations through CircuitMutationService, run simulation if eligible,
     and synchronize WebSocket clients.
     """
-    caller_sid = resolve_session_id(request)
+    caller_sid, _ = require_authenticated_user(db, extract_presented_session_id(request))
     approval, circuit_model = require_approval_access(db, approval_id, caller_sid)
 
     if approval.status != "pending":
@@ -730,7 +720,7 @@ async def reject_action(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Reject a pending approval request cleanly without mutating the circuit."""
-    caller_sid = resolve_session_id(request)
+    caller_sid, _ = require_authenticated_user(db, extract_presented_session_id(request))
     approval, circuit_model = require_approval_access(db, approval_id, caller_sid)
 
     if approval.status != "pending":
@@ -807,20 +797,17 @@ async def websocket_agent_stream(
         return
 
     ws_session = extract_ws_session_id(websocket)
-    if not is_ws_session_valid(db, ws_session):
-        await websocket.close(code=1008, reason="Session expired or revoked")
-        return
-    if circuit_model.owner_session_id is not None and ws_session != circuit_model.owner_session_id:
-        await websocket.close(code=1008, reason="Access denied")
+    if not is_ws_circuit_authorized(db, circuit_id, ws_session):
+        await websocket.close(code=1008, reason="Unauthorized or expired session")
         return
 
     await ws_manager.connect(circuit_id, websocket)
     try:
         events, _ = repo.list_agent_activity_events(
-            db, circuit_id, session_id=ws_session, limit=50
+            db, circuit_id, session_id=None, limit=50
         )
         pending = repo.list_agent_approvals(
-            db, circuit_id, session_id=ws_session, status="pending"
+            db, circuit_id, session_id=None, status="pending"
         )
         await websocket.send_text(
             json.dumps(

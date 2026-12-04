@@ -14,6 +14,7 @@ import { useCircuitStore } from './circuitStore'
 import { useMultiSimStore } from './multiSimStore'
 
 interface SendMessageOptions {
+  projectId?: string
   circuitVersion?: number
   selectedQubit?: string | null
   selectedGateId?: string | null
@@ -137,6 +138,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     try {
       const res = await agentApi.sendAgentMessage({
         circuit_id: circuitId,
+        project_id: options?.projectId,
         circuit_version: options?.circuitVersion,
         message: trimmed,
         thread_id: `circuit_${circuitId}`,

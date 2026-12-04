@@ -127,3 +127,38 @@ export async function runMeasurement(
   if (!res.ok) return handleError(res)
   return res.json() as Promise<MeasurementResult>
 }
+
+export async function listSimulationRuns(circuitId: string): Promise<RunStatusResponse[]> {
+  const res = await fetch(`${BASE}/simulation/${circuitId}/runs`, {
+    credentials: 'include',
+  })
+  if (!res.ok) return handleError(res)
+  return res.json() as Promise<RunStatusResponse[]>
+}
+
+export async function deleteSimulationData(
+  circuitId: string,
+): Promise<{ deleted: boolean; circuit_id: string; deleted_results: number; deleted_runs: number }> {
+  const res = await fetch(`${BASE}/simulation/${circuitId}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  })
+  if (!res.ok) return handleError(res)
+  return res.json() as Promise<{
+    deleted: boolean
+    circuit_id: string
+    deleted_results: number
+    deleted_runs: number
+  }>
+}
+
+export async function deleteSimulationRun(
+  runId: string,
+): Promise<{ deleted: boolean; run_id: string; circuit_id: string }> {
+  const res = await fetch(`${BASE}/simulation/run/${runId}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  })
+  if (!res.ok) return handleError(res)
+  return res.json() as Promise<{ deleted: boolean; run_id: string; circuit_id: string }>
+}

@@ -5,7 +5,9 @@
 
 import { useEffect, useState } from 'react'
 import {
+  clearCircuitHistory,
   compareCircuitVersions,
+  deleteCircuitHistoryEntry,
   getCircuitVersions,
   restoreCircuitVersion,
 } from '../../api/circuitApi'
@@ -90,6 +92,38 @@ export default function CircuitHistoryPanel() {
     }
   }
 
+  const handleDeleteEntry = async (mutationId: string) => {
+    if (!circuit) return
+    setBusy(true)
+    setErrorMsg(null)
+    setStatusMsg(null)
+    try {
+      await deleteCircuitHistoryEntry(circuit.circuit_id, mutationId)
+      await refreshVersions(circuit.circuit_id, circuit.version)
+      setStatusMsg('Deleted history entry.')
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete history entry')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleClearAllHistory = async () => {
+    if (!circuit) return
+    setBusy(true)
+    setErrorMsg(null)
+    setStatusMsg(null)
+    try {
+      await clearCircuitHistory(circuit.circuit_id)
+      await refreshVersions(circuit.circuit_id, circuit.version)
+      setStatusMsg('Cleared circuit version history log.')
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to clear history')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (!circuit) {
     return (
       <div className="flex items-center justify-center h-full text-xs text-ql-text-muted">
@@ -104,18 +138,30 @@ export default function CircuitHistoryPanel() {
     <div className="flex h-full bg-ql-bg text-xs overflow-hidden">
       {/* Left: Version Timeline */}
       <div className="w-1/2 border-r border-ql-border flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-3 py-1.5 border-b border-ql-border bg-ql-surface shrink-0">
-          <span className="font-semibold text-ql-text">
+        <div className="flex items-center justify-between px-3 py-1.5 border-b border-ql-border bg-ql-surface shrink-0 gap-2">
+          <span className="font-semibold text-ql-text truncate">
             Version Log ({versionsData?.total ?? 0} mutations · Head v{circuit.version})
           </span>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => refreshVersions(circuit.circuit_id, circuit.version)}
-            className="nav-btn text-[11px] py-0.5 px-2"
-          >
-            ↻ Refresh
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {(versionsData?.total ?? 0) > 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleClearAllHistory}
+                className="px-2 py-0.5 rounded text-[11px] border border-ql-red/40 text-ql-red hover:bg-ql-red/10"
+              >
+                Clear Log
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => refreshVersions(circuit.circuit_id, circuit.version)}
+              className="nav-btn text-[11px] py-0.5 px-2"
+            >
+              ↻ Refresh
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
@@ -171,6 +217,15 @@ export default function CircuitHistoryPanel() {
                         Restore v{item.from_version}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleDeleteEntry(item.mutation_id)}
+                      className="px-1.5 py-0.5 rounded text-[10px] border border-ql-red/40 text-ql-red hover:bg-ql-red/10"
+                      title="Delete this history entry"
+                    >
+                      Delete
+                    </button>
                   </div>
                 </div>
                 {item.summary && <div className="text-[11px] text-ql-text-muted">{item.summary}</div>}

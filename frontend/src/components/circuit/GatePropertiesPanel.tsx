@@ -37,7 +37,7 @@ export default function GatePropertiesPanel() {
 
   if (!selectedGate) {
     return (
-      <div className="flex flex-col shrink-0">
+      <div data-tour="gate-properties" className="flex flex-col shrink-0">
         <div className="panel-section-header">
           <span>Gate Properties</span>
         </div>
@@ -49,7 +49,7 @@ export default function GatePropertiesPanel() {
   const isRotation = ROTATION_GATES.has(selectedGate.type)
 
   return (
-    <div className="flex flex-col shrink-0">
+    <div data-tour="gate-properties" className="flex flex-col shrink-0">
       <div className="panel-section-header">
         <span>Gate Properties</span>
       </div>

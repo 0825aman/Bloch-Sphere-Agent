@@ -11,7 +11,7 @@ export default function QubitManager() {
   const [isOpen, setIsOpen] = useState(true)
 
   return (
-    <div className="flex flex-col shrink-0">
+    <div data-tour="qubit-manager" className="flex flex-col shrink-0">
       {/* Section header with collapse toggle */}
       <div className="panel-section-header">
         <button

@@ -6,6 +6,7 @@
 import { useState, useEffect } from 'react'
 import { useUIStore } from '../../store/uiStore'
 import { useCircuitStore } from '../../store/circuitStore'
+import { useProjectStore } from '../../store/projectStore'
 import { useSettingsStore } from '../../store/settingsStore'
 import { docsUrl, resolvedApiOrigin } from '../../api/base'
 import { launchStarterTemplate } from '../../utils/starterLauncher'
@@ -31,6 +32,8 @@ export default function HomeView() {
 
   const circuit = useCircuitStore((s) => s.circuit)
   const loadCircuit = useCircuitStore((s) => s.loadCircuit)
+  const activeProjectId = useProjectStore((s) => s.activeProjectId)
+  const refreshActiveProject = useProjectStore((s) => s.refreshActiveProject)
   const { settings, fetchSettings } = useSettingsStore()
 
   const [launchingId, setLaunchingId] = useState<string | null>(null)
@@ -72,6 +75,8 @@ curl -X POST ${apiOrigin}/api/v1/agent/chat \\
         loadCircuit,
         setActiveCircuit,
         setActiveView,
+        projectId: activeProjectId ?? undefined,
+        onProjectRefresh: activeProjectId ? refreshActiveProject : undefined,
       })
     } catch (err) {
       setLaunchError(err instanceof Error ? err.message : 'Unable to create starter circuit')
@@ -164,7 +169,11 @@ curl -X POST ${apiOrigin}/api/v1/agent/chat \\
         </section>
 
         {/* ── 2. Resource Search & Domain Category Selector (design.md §8) ── */}
-        <section aria-labelledby="resources-heading" className="space-y-6">
+        <section
+          aria-labelledby="resources-heading"
+          data-tour="home-templates"
+          className="space-y-6"
+        >
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div>
               <h2 id="resources-heading" className="text-xl sm:text-2xl font-normal text-ql-text">

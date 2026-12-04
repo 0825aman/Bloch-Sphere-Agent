@@ -6,18 +6,22 @@ export interface LaunchStarterDeps {
   loadCircuit: (circuitId: string) => Promise<void>
   setActiveCircuit: (circuitId: string | null) => void
   setActiveView: (view: PlatformView) => void
+  projectId?: string
+  onProjectRefresh?: () => Promise<void>
 }
 
 /**
- * Creates a backend circuit from a declarative template, applies its gates
- * through the validated mutation API, loads it into store state, and switches
- * the workspace to the Composer view.
+ * Creates a backend circuit from a declarative template inside the active project
+ * (when present), applies its gates through the validated mutation API, loads it
+ * into store state, and switches the workspace to the Composer view.
  */
 export async function launchStarterTemplate(
   template: StarterCircuitTemplate,
   deps: LaunchStarterDeps,
 ): Promise<string> {
-  const created = await circuitApi.createCircuit(template.name, template.numQubits)
+  const created = deps.projectId
+    ? await circuitApi.createCircuit(template.name, template.numQubits, deps.projectId)
+    : await circuitApi.createCircuit(template.name, template.numQubits)
   let current = created
 
   for (const spec of template.gates) {
@@ -37,6 +41,9 @@ export async function launchStarterTemplate(
 
   await deps.loadCircuit(current.circuit_id)
   deps.setActiveCircuit(current.circuit_id)
+  if (deps.onProjectRefresh) {
+    await deps.onProjectRefresh().catch(() => {})
+  }
   deps.setActiveView('composer')
   return current.circuit_id
 }
