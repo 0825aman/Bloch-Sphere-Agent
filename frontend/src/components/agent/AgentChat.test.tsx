@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import AgentChat from './AgentChat'
+import MessageBubble from './MessageBubble'
 import ToolCallCard from './ToolCallCard'
 import SettingsPanel from '../settings/SettingsPanel'
 import { useCircuitStore } from '../../store/circuitStore'
@@ -164,5 +165,62 @@ describe('Phase 4 AgentChat & SettingsPanel', () => {
       expect(screen.getByText(/145 ms/i)).toBeInTheDocument()
     })
     expect(screen.getByText(/Groq API is reachable/i)).toBeInTheDocument()
+  })
+
+  it('renders assistant Markdown headings, GFM tables, KaTeX equations, code blocks, and copy control cleanly', () => {
+    const richMarkdown = [
+      'Your circuit prepares a deterministic separable state.',
+      '',
+      '| Step | Gate | Target qubit | Effect |',
+      '|------|------|--------------|--------|',
+      '| 0 | **Z** | `q0` | Flips phase of $|0\\rangle \\to -|0\\rangle$ cleanly. |',
+      '| 0 | **X** | `q1` | Rotates \\|0⟩ to \\|1⟩. |',
+      '',
+      '### Final state of the whole system',
+      '',
+      '\\[',
+      '\\boxed{|\\psi\\rangle = -i\\,|00\\rangle}',
+      '\\]',
+      '',
+      'Inline check \\(|00\\rangle\\) has probability **1.0**.',
+      '',
+      '```python',
+      'qc.z(0)',
+      'qc.x(1)',
+      '```',
+    ].join('\n')
+
+    const { container } = render(
+      <MessageBubble
+        message={{
+          id: 'm-rich',
+          role: 'assistant',
+          content: richMarkdown,
+          created_at: '2026-12-04T00:00:00Z',
+        }}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Final state of the whole system' })).toBeInTheDocument()
+    const table = screen.getByRole('table')
+    expect(table).toBeInTheDocument()
+    // Ensure table header + 2 data rows rendered cleanly without cell pipe-splitting
+    expect(screen.getAllByRole('columnheader')).toHaveLength(4)
+    expect(screen.getAllByRole('row')).toHaveLength(3)
+
+    // Ensure KaTeX display & inline math rendered (no raw \[ or \] leftover)
+    expect(container.querySelector('.katex-display')).not.toBeNull()
+    expect(container.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(2)
+    expect(container.textContent).not.toContain('\\[')
+    expect(container.textContent).not.toContain('\\]')
+
+    // Ensure fenced code block header and copy buttons work cleanly
+    expect(screen.getByText('python')).toBeInTheDocument()
+    expect(screen.getByText(/qc\.z\(0\)/)).toBeInTheDocument()
+
+    const copyButtons = screen.getAllByRole('button', { name: 'Copy' })
+    expect(copyButtons.length).toBe(2)
+    fireEvent.click(copyButtons[0])
+    expect(screen.getByRole('button', { name: 'Copied ✓' })).toBeInTheDocument()
   })
 })

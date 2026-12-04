@@ -147,6 +147,7 @@ body,
 
 /* React Flow control theme harmonization */
 .react-flow__controls {
+  width: fit-content;
   box-shadow: var(--shadow-card);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -157,6 +158,7 @@ body,
   background: var(--color-surface-raised) !important;
   color: var(--color-text-primary) !important;
   border-bottom-color: var(--color-border) !important;
+  border-right-color: var(--color-border) !important;
   fill: var(--color-text-primary) !important;
 }
 
@@ -273,4 +275,22 @@ body,
            transition-colors duration-100;
     border-radius: var(--radius-sm);
   }
+}
+
+/* Assistant Markdown & KaTeX chat container alignment */
+.ql-markdown .katex {
+  font-size: 1.04em;
+  color: inherit;
+}
+.ql-markdown .katex-display {
+  margin: 0.55rem 0;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-md);
+  border: 1px solid rgb(var(--ql-border-rgb) / 0.7);
+  background: rgb(var(--ql-bg-rgb) / 0.65);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.ql-markdown .katex-display > .katex {
+  margin: 0 auto;
 }

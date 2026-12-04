@@ -5,6 +5,10 @@ venv
 backend/.venv
 backend/.env
 backend/.env.*
+*.db
+*.db-*
+*.sqlite*
+data/backups
 backend/data/*.db
 backend/data/*.db-*
 backend/data/backups

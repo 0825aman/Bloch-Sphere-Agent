@@ -6,9 +6,11 @@ import { useCallback, useEffect, useRef } from 'react'
 import {
   ReactFlow,
   Background,
-  Controls,
+  Panel,
   useNodesState,
   useEdgesState,
+  useReactFlow,
+  useViewport,
   type Node,
   type Edge,
   type NodeTypes,
@@ -112,6 +114,75 @@ function circuitToFlow(circuit: Circuit): { nodes: Node[]; edges: Edge[] } {
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
+
+export function ComposerZoomControls() {
+  const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow()
+  const { zoom } = useViewport()
+  const pct = Math.round(zoom * 100)
+
+  return (
+    <div
+      role="toolbar"
+      aria-label="Circuit canvas magnification controls"
+      className="inline-flex items-center rounded-md border border-ql-border bg-ql-surface/95 backdrop-blur-sm text-ql-text overflow-hidden select-none"
+      style={{ boxShadow: 'var(--shadow-popover)' }}
+    >
+      <button
+        type="button"
+        onClick={() => zoomOut({ duration: 150 })}
+        disabled={zoom <= 0.31}
+        title="Zoom out"
+        aria-label="Zoom out"
+        className="w-8 h-8 flex items-center justify-center text-sm font-medium hover:bg-ql-surface-2 hover:text-ql-accent disabled:opacity-35 disabled:cursor-not-allowed transition-colors border-r border-ql-border"
+      >
+        −
+      </button>
+      <button
+        type="button"
+        onClick={() => zoomTo(1, { duration: 150 })}
+        title="Reset zoom to 100%"
+        aria-label={`Current zoom ${pct}%, click to reset to 100%`}
+        className="px-2.5 h-8 flex items-center justify-center font-mono text-[11px] font-medium tabular-nums hover:bg-ql-surface-2 hover:text-ql-accent transition-colors border-r border-ql-border min-w-[3.25rem]"
+      >
+        {pct}%
+      </button>
+      <button
+        type="button"
+        onClick={() => zoomIn({ duration: 150 })}
+        disabled={zoom >= 1.99}
+        title="Zoom in"
+        aria-label="Zoom in"
+        className="w-8 h-8 flex items-center justify-center text-sm font-medium hover:bg-ql-surface-2 hover:text-ql-accent disabled:opacity-35 disabled:cursor-not-allowed transition-colors border-r border-ql-border"
+      >
+        +
+      </button>
+      <button
+        type="button"
+        onClick={() => fitView({ padding: 0.2, duration: 200 })}
+        title="Fit circuit to view"
+        aria-label="Fit circuit to view"
+        className="px-2.5 h-8 flex items-center justify-center gap-1.5 text-[11px] font-medium hover:bg-ql-surface-2 hover:text-ql-accent transition-colors"
+      >
+        <svg
+          width="13"
+          height="13"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          aria-hidden="true"
+        >
+          <path
+            d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+        <span>Fit</span>
+      </button>
+    </div>
+  )
+}
 
 export default function CircuitEditor() {
   const circuit = useCircuitStore((s) => s.circuit)
@@ -258,12 +329,9 @@ export default function CircuitEditor() {
           size={1}
           color={resolvedTheme === 'dark' ? '#393939' : '#d1d5db'}
         />
-        <Controls
-          showZoom
-          showFitView
-          showInteractive={false}
-          style={{ bottom: 12, right: 12 }}
-        />
+        <Panel position="bottom-right" style={{ margin: 12 }}>
+          <ComposerZoomControls />
+        </Panel>
       </ReactFlow>
     </div>
   )
