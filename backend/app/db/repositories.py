@@ -937,3 +937,25 @@ def count_active_user_sessions(db: Session) -> int:
         .scalar()
         or 0
     )
+
+
+def update_user_session_llm(
+    db: Session,
+    session_id: str,
+    *,
+    provider: Optional[str],
+    model: Optional[str],
+    ttl_hours: int = 168,
+    user_agent: Optional[str] = None,
+) -> UserSessionModel:
+    row = create_or_touch_user_session(
+        db,
+        session_id,
+        ttl_hours=ttl_hours,
+        user_agent=user_agent,
+    )
+    row.llm_provider = provider
+    row.llm_model = model
+    db.commit()
+    db.refresh(row)
+    return row

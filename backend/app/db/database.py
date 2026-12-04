@@ -64,6 +64,10 @@ _SQLITE_COMPAT_COLUMNS: dict[str, dict[str, str]] = {
         "step_index": "INTEGER",
         "run_id": "VARCHAR",
     },
+    "user_sessions": {
+        "llm_provider": "VARCHAR",
+        "llm_model": "VARCHAR",
+    },
 }
 
 

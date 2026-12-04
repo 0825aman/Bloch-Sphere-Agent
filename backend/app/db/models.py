@@ -259,7 +259,8 @@ class AgentApprovalRequestModel(Base):
 
 class UserSessionModel(Base):
     """
-    Phase 6 server-side session lifecycle ledger supporting expiration & revocation.
+    Phase 6 server-side session lifecycle ledger supporting expiration, revocation,
+    and per-session LLM provider/model preferences.
     """
     __tablename__ = "user_sessions"
 
@@ -269,3 +270,5 @@ class UserSessionModel(Base):
     last_seen_at = Column(DateTime, default=func.now(), nullable=False)
     revoked_at   = Column(DateTime, nullable=True)
     user_agent   = Column(String, nullable=True)
+    llm_provider = Column(String, nullable=True)
+    llm_model    = Column(String, nullable=True)

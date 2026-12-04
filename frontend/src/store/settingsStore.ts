@@ -10,10 +10,13 @@ interface SettingsState {
   healthCheck: LLMHealthCheck | null
   isLoadingSettings: boolean
   isCheckingHealth: boolean
+  isUpdatingLLM: boolean
   error: string | null
 
   fetchSettings: () => Promise<void>
-  runHealthCheck: () => Promise<void>
+  updateLLM: (provider: string, model?: string) => Promise<void>
+  resetLLM: () => Promise<void>
+  runHealthCheck: (provider?: string, model?: string) => Promise<void>
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -21,6 +24,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   healthCheck: null,
   isLoadingSettings: false,
   isCheckingHealth: false,
+  isUpdatingLLM: false,
   error: null,
 
   fetchSettings: async () => {
@@ -36,10 +40,38 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     }
   },
 
-  runHealthCheck: async () => {
+  updateLLM: async (provider: string, model?: string) => {
+    set({ isUpdatingLLM: true, error: null, healthCheck: null })
+    try {
+      const settings = await agentApi.updateLLMSettings(provider, model)
+      set({ settings, isUpdatingLLM: false })
+    } catch (err) {
+      set({
+        isUpdatingLLM: false,
+        error: err instanceof Error ? err.message : 'Failed to switch LLM',
+      })
+      throw err
+    }
+  },
+
+  resetLLM: async () => {
+    set({ isUpdatingLLM: true, error: null, healthCheck: null })
+    try {
+      const settings = await agentApi.resetLLMSettings()
+      set({ settings, isUpdatingLLM: false })
+    } catch (err) {
+      set({
+        isUpdatingLLM: false,
+        error: err instanceof Error ? err.message : 'Failed to reset LLM',
+      })
+      throw err
+    }
+  },
+
+  runHealthCheck: async (provider?: string, model?: string) => {
     set({ isCheckingHealth: true, error: null })
     try {
-      const healthCheck = await agentApi.checkLLMHealth()
+      const healthCheck = await agentApi.checkLLMHealth(provider, model)
       set({ healthCheck, isCheckingHealth: false })
     } catch (err) {
       set({

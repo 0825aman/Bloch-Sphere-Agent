@@ -11,6 +11,7 @@ import { useCircuitStore } from '../../store/circuitStore'
 import { useMultiSimStore } from '../../store/multiSimStore'
 import { useSettingsStore } from '../../store/settingsStore'
 import { useUIStore } from '../../store/uiStore'
+import { resolveProviderOptions } from '../../utils/llmCatalog'
 import AgentInputBar from './AgentInputBar'
 import ApprovalCard from './ApprovalCard'
 import MessageList from './MessageList'
@@ -19,7 +20,7 @@ export default function AgentChat() {
   const circuit = useCircuitStore((s) => s.circuit)
   const { selectedGateId, selectedQubitId } = useUIStore()
   const selectedQubitIndex = useMultiSimStore((s) => s.selectedQubitIndex)
-  const { settings, fetchSettings } = useSettingsStore()
+  const { settings, isUpdatingLLM, fetchSettings, updateLLM } = useSettingsStore()
 
   const {
     messages,
@@ -41,6 +42,9 @@ export default function AgentChat() {
   } = useAgentStore()
 
   const [showSummary, setShowSummary] = useState(false)
+  const [showLLMSwitcher, setShowLLMSwitcher] = useState(false)
+  const [pickerProvider, setPickerProvider] = useState('')
+  const [pickerModel, setPickerModel] = useState('')
   const circuitId = circuit?.circuit_id ?? null
 
   useEffect(() => {
@@ -48,6 +52,12 @@ export default function AgentChat() {
       fetchSettings().catch(() => {})
     }
   }, [settings, fetchSettings])
+
+  useEffect(() => {
+    if (!settings) return
+    setPickerProvider(settings.llm_provider)
+    setPickerModel(settings.llm_model)
+  }, [settings])
 
   useEffect(() => {
     if (circuitId) {
@@ -72,6 +82,28 @@ export default function AgentChat() {
     clearHistory(circuit.circuit_id).catch(() => {})
   }
 
+  const providerOptions = settings ? resolveProviderOptions(settings) : []
+  const activePickerOption =
+    providerOptions.find((o) => o.provider === pickerProvider) ?? providerOptions[0]
+
+  const handleToggleLLMSwitcher = () => {
+    if (!showLLMSwitcher && settings) {
+      setPickerProvider(settings.llm_provider)
+      setPickerModel(settings.llm_model)
+    }
+    setShowLLMSwitcher((prev) => !prev)
+  }
+
+  const handleQuickSwitchLLM = async (provider: string, model: string) => {
+    if (!provider || !model) return
+    try {
+      await updateLLM(provider, model)
+      setShowLLMSwitcher(false)
+    } catch {
+      // store records actionable error banner
+    }
+  }
+
   return (
     <div className="flex flex-col h-full bg-ql-bg overflow-hidden">
       {/* Header strip */}
@@ -79,9 +111,20 @@ export default function AgentChat() {
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs font-semibold text-ql-text">AI Agent</span>
           {settings && (
-            <span className="text-[10px] font-mono text-ql-text-muted px-1.5 py-0.5 rounded bg-ql-surface-2 border border-ql-border truncate">
-              {settings.llm_provider} · {settings.llm_model}
-            </span>
+            <button
+              type="button"
+              onClick={handleToggleLLMSwitcher}
+              aria-expanded={showLLMSwitcher}
+              title="Switch AI provider or model"
+              className="text-[10px] font-mono text-ql-text px-2 py-0.5 rounded bg-ql-surface-2 border border-ql-border hover:border-ql-accent truncate flex items-center gap-1"
+            >
+              <span className="truncate">
+                {settings.llm_provider} · {settings.llm_model}
+              </span>
+              <span aria-hidden="true" className="text-ql-accent">
+                ▾
+              </span>
+            </button>
           )}
           <span className="text-[10px] text-ql-text-muted/70 hidden sm:inline">
             Approval-guarded assistant
@@ -107,6 +150,85 @@ export default function AgentChat() {
           Clear
         </button>
       </div>
+
+      {/* Inline quick LLM provider & model switcher */}
+      {showLLMSwitcher && settings && activePickerOption && (
+        <div
+          aria-label="Quick LLM switcher"
+          className="px-3 py-2 border-b border-ql-border bg-ql-surface-2 space-y-2 text-[11px] shrink-0"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {providerOptions.map((opt) => {
+                const selected = pickerProvider === opt.provider
+                return (
+                  <button
+                    key={opt.provider}
+                    type="button"
+                    disabled={!opt.configured || isUpdatingLLM}
+                    onClick={() => {
+                      setPickerProvider(opt.provider)
+                      setPickerModel(
+                        opt.provider === settings.llm_provider
+                          ? settings.llm_model
+                          : opt.default_model,
+                      )
+                    }}
+                    title={
+                      opt.configured
+                        ? opt.label
+                        : `${opt.label} requires server API key configuration`
+                    }
+                    className={`px-2 py-0.5 rounded border font-mono text-[10px] ${
+                      selected
+                        ? 'border-ql-accent bg-ql-accent/15 text-ql-accent font-semibold'
+                        : opt.configured
+                          ? 'border-ql-border bg-ql-bg text-ql-text hover:border-ql-border-2'
+                          : 'border-ql-border/50 bg-ql-bg/50 text-ql-text-muted opacity-50 cursor-not-allowed'
+                    }`}
+                  >
+                    {opt.provider}
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <select
+                aria-label="Quick LLM model select"
+                value={pickerModel}
+                disabled={isUpdatingLLM}
+                onChange={(e) => setPickerModel(e.target.value)}
+                className="h-7 px-2 rounded bg-ql-bg border border-ql-border font-mono text-[10px] text-ql-text focus:outline-none focus:border-ql-accent"
+              >
+                {!activePickerOption.models.some((m) => m.id === pickerModel) && pickerModel && (
+                  <option value={pickerModel}>{pickerModel}</option>
+                )}
+                {activePickerOption.models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={isUpdatingLLM || !pickerModel}
+                onClick={() => handleQuickSwitchLLM(pickerProvider, pickerModel)}
+                className="nav-btn-primary text-[10px] py-1 px-2.5"
+              >
+                {isUpdatingLLM ? 'Switching…' : 'Switch'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowLLMSwitcher(false)}
+                className="nav-btn text-[10px] py-1 px-2"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Non-blocking notice when server-side AI is disabled */}
       {settings && !settings.agent_enabled && (
@@ -185,13 +307,24 @@ export default function AgentChat() {
           <span className="truncate" title={error}>
             {error}
           </span>
-          <button
-            type="button"
-            onClick={clearError}
-            className="text-[10px] underline shrink-0 hover:opacity-80"
-          >
-            Dismiss
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {isQuotaExceeded && settings && (
+              <button
+                type="button"
+                onClick={() => setShowLLMSwitcher(true)}
+                className="text-[10px] font-semibold underline hover:opacity-80"
+              >
+                Switch LLM
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={clearError}
+              className="text-[10px] underline hover:opacity-80"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 

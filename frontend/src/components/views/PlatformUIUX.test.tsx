@@ -5,7 +5,9 @@ import HomeView from './HomeView'
 import LearnDocsView from './LearnDocsView'
 import CategorySelector from './CategorySelector'
 import SettingsPanel from '../settings/SettingsPanel'
+import AgentChat from '../agent/AgentChat'
 import * as circuitApi from '../../api/circuitApi'
+import * as agentApi from '../../api/agentApi'
 import { useUIStore } from '../../store/uiStore'
 import { useCircuitStore } from '../../store/circuitStore'
 import { useSettingsStore } from '../../store/settingsStore'
@@ -248,5 +250,90 @@ describe('Design system UI-UX, themes, and navigation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'API Reference →' }))
     expect(useUIStore.getState().activeView).toBe('learn')
+  })
+
+  it('allows switching LLM provider/model from SettingsPanel and quick switcher in AgentChat', async () => {
+    const initialSettings = {
+      llm_provider: 'groq',
+      llm_model: 'qwen/qwen3.8-27b',
+      default_llm_provider: 'groq',
+      default_llm_model: 'qwen/qwen3.8-27b',
+      agent_enabled: true,
+      auto_simulate_threshold: 5,
+      simulation_debounce_ms: 500,
+      configured_providers: ['groq', 'openrouter'],
+      available_llms: [
+        {
+          provider: 'groq',
+          label: 'Groq Cloud',
+          description: 'Fast Groq LPU inference',
+          default_model: 'qwen/qwen3.8-27b',
+          configured: true,
+          models: [
+            { id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B (Default)' },
+            { id: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B (High Free Quota)' },
+          ],
+        },
+        {
+          provider: 'openrouter',
+          label: 'OpenRouter',
+          description: 'Multi-model gateway',
+          default_model: 'qwen/qwen-2.5-72b-instruct',
+          configured: true,
+          models: [
+            { id: 'qwen/qwen-2.5-72b-instruct', label: 'Qwen 2.5 72B Instruct' },
+          ],
+        },
+        {
+          provider: 'watsonx',
+          label: 'IBM watsonx.ai',
+          description: 'IBM Granite models',
+          default_model: 'ibm/granite-4-h-small',
+          configured: false,
+          models: [{ id: 'ibm/granite-4-h-small', label: 'IBM Granite 4 H Small' }],
+        },
+      ],
+      max_requests_per_user_per_hour: 10,
+      max_requests_per_day_global: 50,
+    }
+    useSettingsStore.setState({ settings: initialSettings })
+
+    const updateSpy = vi
+      .spyOn(agentApi, 'updateLLMSettings')
+      .mockImplementation(async (provider, model) => ({
+        ...initialSettings,
+        llm_provider: provider,
+        llm_model: model ?? 'qwen/qwen-2.5-72b-instruct',
+      }))
+
+    const { unmount } = render(<SettingsPanel isOpen onClose={() => {}} />)
+
+    // Unconfigured provider (watsonx) stays disabled; OpenRouter is selectable
+    expect(screen.getByRole('radio', { name: /IBM watsonx/i })).toBeDisabled()
+    fireEvent.click(screen.getByRole('radio', { name: /OpenRouter/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Model' }))
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith('openrouter', 'qwen/qwen-2.5-72b-instruct')
+    })
+    expect(useSettingsStore.getState().settings?.llm_provider).toBe('openrouter')
+    unmount()
+
+    // Quick switcher inside AgentChat panel header
+    render(<AgentChat />)
+    fireEvent.click(
+      screen.getByRole('button', { name: /openrouter · qwen\/qwen-2\.5-72b-instruct/i }),
+    )
+    expect(screen.getByLabelText('Quick LLM switcher')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'groq' }))
+    fireEvent.change(screen.getByLabelText('Quick LLM model select'), {
+      target: { value: 'openai/gpt-oss-20b' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }))
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith('groq', 'openai/gpt-oss-20b')
+    })
+    expect(useSettingsStore.getState().settings?.llm_model).toBe('openai/gpt-oss-20b')
   })
 })

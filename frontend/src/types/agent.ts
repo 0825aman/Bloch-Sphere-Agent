@@ -188,13 +188,30 @@ export interface ClearHistoryResponse {
   deleted_count: number
 }
 
+export interface LLMModelOption {
+  id: string
+  label: string
+}
+
+export interface LLMProviderOption {
+  provider: string
+  label: string
+  description: string
+  default_model: string
+  configured: boolean
+  models: LLMModelOption[]
+}
+
 export interface PublicSettings {
   llm_provider: string
   llm_model: string
+  default_llm_provider?: string
+  default_llm_model?: string
   agent_enabled: boolean
   auto_simulate_threshold: number
   simulation_debounce_ms: number
   configured_providers: string[]
+  available_llms?: LLMProviderOption[]
   max_requests_per_user_per_hour: number
   max_requests_per_day_global: number
 }

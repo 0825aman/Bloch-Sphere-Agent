@@ -176,13 +176,46 @@ export async function getPublicSettings(): Promise<PublicSettings> {
   return res.json() as Promise<PublicSettings>
 }
 
-export async function checkLLMHealth(): Promise<LLMHealthCheck> {
+export async function checkLLMHealth(
+  provider?: string,
+  model?: string,
+): Promise<LLMHealthCheck> {
+  const hasCandidate = Boolean(provider || model)
   const res = await fetch(`${BASE}/settings/llm/check`, {
     method: 'POST',
     credentials: 'include',
+    ...(hasCandidate
+      ? {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider, model }),
+        }
+      : {}),
   })
   if (!res.ok) return parseError(res)
   return res.json() as Promise<LLMHealthCheck>
+}
+
+export async function updateLLMSettings(
+  provider: string,
+  model?: string,
+): Promise<PublicSettings> {
+  const res = await fetch(`${BASE}/settings/llm`, {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider, model }),
+  })
+  if (!res.ok) return parseError(res)
+  return res.json() as Promise<PublicSettings>
+}
+
+export async function resetLLMSettings(): Promise<PublicSettings> {
+  const res = await fetch(`${BASE}/settings/llm`, {
+    method: 'DELETE',
+    credentials: 'include',
+  })
+  if (!res.ok) return parseError(res)
+  return res.json() as Promise<PublicSettings>
 }
 
 export async function updateSimulationSettings(

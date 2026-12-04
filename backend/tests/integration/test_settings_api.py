@@ -54,3 +54,114 @@ def test_health_endpoint_reports_phase_6():
     res = client.get("/health")
     assert res.status_code == 200
     assert res.json() == {"status": "ok", "phase": 6, "version": "0.2.0"}
+
+
+def test_put_and_delete_settings_llm_isolates_sessions(monkeypatch):
+    monkeypatch.setattr(settings, "groq_api_key", "gsk_test_groq_key")
+    monkeypatch.setattr(settings, "openrouter_api_key", "sk-or-test-router-key")
+    monkeypatch.setattr(settings, "watsonx_api_key", "")
+    monkeypatch.setattr(settings, "watsonx_project_id", "")
+
+    session_a = TestClient(app)
+    session_b = TestClient(app)
+
+    init_a = session_a.get("/api/v1/settings")
+    assert init_a.status_code == 200
+    body_a = init_a.json()
+    assert body_a["default_llm_provider"] == settings.llm_provider
+    providers = {item["provider"]: item for item in body_a["available_llms"]}
+    assert providers["groq"]["configured"] is True
+    assert providers["openrouter"]["configured"] is True
+    assert providers["watsonx"]["configured"] is False
+
+    # Session A switches to OpenRouter DeepSeek model
+    upd = session_a.put(
+        "/api/v1/settings/llm",
+        json={"provider": "openrouter", "model": "deepseek/deepseek-chat-v3-0324:free"},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["llm_provider"] == "openrouter"
+    assert upd.json()["llm_model"] == "deepseek/deepseek-chat-v3-0324:free"
+
+    # Session B must remain isolated at server defaults
+    res_b = session_b.get("/api/v1/settings")
+    assert res_b.status_code == 200
+    assert res_b.json()["llm_provider"] == settings.llm_provider
+    assert res_b.json()["llm_model"] == settings.llm_model
+
+    # Session A connectivity check defaults to Session A's chosen LLM
+    with patch(
+        "app.core.agent.providers.ProviderFactory.check_connectivity",
+        return_value={
+            "provider": "openrouter",
+            "reachable": True,
+            "model": "deepseek/deepseek-chat-v3-0324:free",
+            "latency_ms": 42,
+            "message": "OpenRouter API is reachable.",
+        },
+    ) as mock_check:
+        chk = session_a.post("/api/v1/settings/llm/check")
+        assert chk.status_code == 200
+        mock_check.assert_called_once()
+        assert mock_check.call_args.kwargs["provider"] == "openrouter"
+        assert mock_check.call_args.kwargs["model"] == "deepseek/deepseek-chat-v3-0324:free"
+
+    # Agent chat on Session A receives effective OpenRouter config without mutating global settings
+    c_res = session_a.post("/api/v1/circuit", json={"name": "LLM Test", "num_qubits": 1})
+    assert c_res.status_code == 201
+    cid = c_res.json()["circuit_id"]
+
+    captured: dict[str, str] = {}
+
+    def _fake_turn(db, **kwargs):
+        cfg = kwargs["app_settings"]
+        captured["provider"] = cfg.llm_provider
+        captured["model"] = cfg.llm_model
+        from app.core.agent.graph import AgentRunResult
+        return AgentRunResult(
+            thread_id=f"circuit_{cid}",
+            circuit_id=cid,
+            circuit_version=1,
+            response="ok",
+            provider=cfg.llm_provider,
+            model=cfg.llm_model,
+            execution_id="exec-llm-test",
+        )
+
+    with patch("app.api.routers.agent.run_agent_turn", side_effect=_fake_turn):
+        chat_res = session_a.post(
+            "/api/v1/agent/chat",
+            json={"circuit_id": cid, "message": "Inspect circuit"},
+        )
+    assert chat_res.status_code == 200
+    assert captured == {
+        "provider": "openrouter",
+        "model": "deepseek/deepseek-chat-v3-0324:free",
+    }
+    assert settings.llm_provider == "groq"
+
+    # Reset Session A back to default
+    rst = session_a.delete("/api/v1/settings/llm")
+    assert rst.status_code == 200
+    assert rst.json()["llm_provider"] == settings.llm_provider
+
+
+def test_put_settings_llm_validation_rejects_bad_inputs(monkeypatch):
+    monkeypatch.setattr(settings, "watsonx_api_key", "")
+    monkeypatch.setattr(settings, "watsonx_project_id", "")
+    monkeypatch.setattr(settings, "groq_api_key", "gsk_test_groq_key")
+
+    res_excluded = client.put("/api/v1/settings/llm", json={"provider": "gemini"})
+    assert res_excluded.status_code == 422
+    assert res_excluded.json()["detail"]["error"] == "INVALID_LLM_PROVIDER"
+
+    res_unconf = client.put("/api/v1/settings/llm", json={"provider": "watsonx"})
+    assert res_unconf.status_code == 422
+    assert res_unconf.json()["detail"]["error"] == "PROVIDER_NOT_CONFIGURED"
+
+    res_bad_model = client.put(
+        "/api/v1/settings/llm",
+        json={"provider": "groq", "model": "bad model name!"},
+    )
+    assert res_bad_model.status_code == 422
+    assert res_bad_model.json()["detail"]["error"] == "INVALID_LLM_MODEL"

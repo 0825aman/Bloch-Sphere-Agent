@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -19,27 +19,50 @@ from app.api.dependencies import (
     SESSION_COOKIE_NAME,
     extract_presented_session_id,
     generate_session_id,
+    resolve_effective_llm_for_session,
 )
 from app.config import settings
-from app.core.agent.providers import ProviderFactory
+from app.core.agent.providers import SUPPORTED_PROVIDERS, ProviderFactory
 from app.db import repositories as repo
 from app.db.database import get_db
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
 
+class LLMModelOption(BaseModel):
+    id: str
+    label: str
+
+
+class LLMProviderOption(BaseModel):
+    provider: str
+    label: str
+    description: str
+    default_model: str
+    configured: bool
+    models: list[LLMModelOption] = Field(default_factory=list)
+
+
 class PublicSettingsResponse(BaseModel):
     llm_provider: str
     llm_model: str
+    default_llm_provider: str
+    default_llm_model: str
     agent_enabled: bool
     auto_simulate_threshold: int
     simulation_debounce_ms: int
     configured_providers: list[str]
+    available_llms: list[LLMProviderOption] = Field(default_factory=list)
     max_requests_per_user_per_hour: int
     max_requests_per_day_global: int
     max_circuit_qubits: int
     max_simulation_shots: int
     max_simulation_memory_mb: float
+
+
+class LLMHealthCheckRequest(BaseModel):
+    provider: Optional[str] = None
+    model: Optional[str] = None
 
 
 class LLMHealthCheckResponse(BaseModel):
@@ -48,6 +71,11 @@ class LLMHealthCheckResponse(BaseModel):
     model: str
     latency_ms: int
     message: str
+
+
+class UpdateLLMSettingsRequest(BaseModel):
+    provider: str
+    model: Optional[str] = None
 
 
 class SimulationSettingsUpdate(BaseModel):
@@ -65,17 +93,11 @@ class SessionRevokeResponse(BaseModel):
     session_id: Optional[str] = None
 
 
-@router.post("/session", response_model=SessionInfoResponse)
-@router.get("/session", response_model=SessionInfoResponse)
-def ensure_session_cookie(
+def _ensure_active_session(
     request: Request,
     response: Response,
-    db: Session = Depends(get_db),
-) -> SessionInfoResponse:
-    """
-    Issue or renew a server-tracked HttpOnly session cookie with configured TTL.
-    If the presented session has been revoked or expired, mints a fresh session.
-    """
+    db: Session,
+) -> tuple[str, object]:
     existing = extract_presented_session_id(request)
     session_id = existing or generate_session_id()
 
@@ -99,6 +121,41 @@ def ensure_session_cookie(
         max_age=settings.session_ttl_hours * 3600,
         path="/",
     )
+    return session_id, sess_row
+
+
+def _build_public_settings(db: Session, session_id: Optional[str]) -> PublicSettingsResponse:
+    active_provider, active_model = resolve_effective_llm_for_session(db, session_id, settings)
+    return PublicSettingsResponse(
+        llm_provider=active_provider,
+        llm_model=active_model,
+        default_llm_provider=settings.llm_provider,
+        default_llm_model=settings.llm_model,
+        agent_enabled=settings.agent_enabled,
+        auto_simulate_threshold=settings.auto_simulate_threshold,
+        simulation_debounce_ms=settings.simulation_debounce_ms,
+        configured_providers=ProviderFactory.configured_providers(settings),
+        available_llms=[LLMProviderOption(**item) for item in ProviderFactory.provider_catalog(settings)],
+        max_requests_per_user_per_hour=settings.agent_max_requests_per_user_per_hour,
+        max_requests_per_day_global=settings.agent_max_requests_per_day_global,
+        max_circuit_qubits=settings.max_circuit_qubits,
+        max_simulation_shots=settings.max_simulation_shots,
+        max_simulation_memory_mb=settings.max_simulation_memory_mb,
+    )
+
+
+@router.post("/session", response_model=SessionInfoResponse)
+@router.get("/session", response_model=SessionInfoResponse)
+def ensure_session_cookie(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> SessionInfoResponse:
+    """
+    Issue or renew a server-tracked HttpOnly session cookie with configured TTL.
+    If the presented session has been revoked or expired, mints a fresh session.
+    """
+    session_id, sess_row = _ensure_active_session(request, response, db)
     return SessionInfoResponse(
         session_id=session_id,
         authenticated=True,
@@ -121,32 +178,122 @@ def revoke_current_session(
 
 
 @router.get("", response_model=PublicSettingsResponse)
-def get_public_settings() -> PublicSettingsResponse:
-    """Return non-sensitive application, limit, and LLM provider settings."""
-    return PublicSettingsResponse(
-        llm_provider=settings.llm_provider,
-        llm_model=settings.llm_model,
-        agent_enabled=settings.agent_enabled,
-        auto_simulate_threshold=settings.auto_simulate_threshold,
-        simulation_debounce_ms=settings.simulation_debounce_ms,
-        configured_providers=ProviderFactory.configured_providers(settings),
-        max_requests_per_user_per_hour=settings.agent_max_requests_per_user_per_hour,
-        max_requests_per_day_global=settings.agent_max_requests_per_day_global,
-        max_circuit_qubits=settings.max_circuit_qubits,
-        max_simulation_shots=settings.max_simulation_shots,
-        max_simulation_memory_mb=settings.max_simulation_memory_mb,
+def get_public_settings(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> PublicSettingsResponse:
+    """Return non-sensitive application, limit, and effective session LLM settings."""
+    return _build_public_settings(db, extract_presented_session_id(request))
+
+
+@router.put("/llm", response_model=PublicSettingsResponse)
+def update_llm_settings(
+    body: UpdateLLMSettingsRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> PublicSettingsResponse:
+    """Persist a session-scoped LLM provider and model selection (never stores API keys)."""
+    provider = body.provider.lower().strip()
+    if provider not in SUPPORTED_PROVIDERS:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "INVALID_LLM_PROVIDER",
+                "message": f"Unsupported LLM provider '{body.provider}'.",
+            },
+        )
+
+    ollama_prod_blocked = (
+        provider == "ollama"
+        and settings.is_production
+        and ProviderFactory._is_localhost_url(settings.ollama_base_url)
     )
+    if ollama_prod_blocked or not ProviderFactory.is_provider_configured(provider, settings):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "PROVIDER_NOT_CONFIGURED",
+                "message": f"Provider '{provider}' is not configured on the backend server.",
+            },
+        )
+
+    model = (body.model or "").strip() or ProviderFactory.default_model_for(provider)
+    if not ProviderFactory.is_valid_model_name(model):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "INVALID_LLM_MODEL",
+                "message": "Model identifier contains invalid characters or exceeds length bounds.",
+            },
+        )
+
+    session_id, _ = _ensure_active_session(request, response, db)
+    repo.update_user_session_llm(
+        db,
+        session_id,
+        provider=provider,
+        model=model,
+        ttl_hours=settings.session_ttl_hours,
+        user_agent=request.headers.get("user-agent"),
+    )
+    return _build_public_settings(db, session_id)
+
+
+@router.delete("/llm", response_model=PublicSettingsResponse)
+def reset_llm_settings(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> PublicSettingsResponse:
+    """Reset the caller's session LLM preference back to the server default."""
+    session_id = extract_presented_session_id(request)
+    if session_id:
+        row = repo.get_user_session(db, session_id)
+        if row is not None and row.revoked_at is None:
+            repo.update_user_session_llm(
+                db,
+                session_id,
+                provider=None,
+                model=None,
+                ttl_hours=settings.session_ttl_hours,
+            )
+    return _build_public_settings(db, session_id)
 
 
 @router.post("/llm/check", response_model=LLMHealthCheckResponse)
-def check_llm_connectivity() -> LLMHealthCheckResponse:
-    """Test connectivity to the currently configured backend LLM provider."""
-    result = ProviderFactory.check_connectivity(app_settings=settings)
+def check_llm_connectivity(
+    request: Request,
+    body: Optional[LLMHealthCheckRequest] = Body(default=None),
+    db: Session = Depends(get_db),
+) -> LLMHealthCheckResponse:
+    """Test connectivity to the active session LLM or an explicitly specified candidate."""
+    active_provider, active_model = resolve_effective_llm_for_session(
+        db, extract_presented_session_id(request), settings
+    )
+    target_provider = (body.provider if body and body.provider else active_provider).lower().strip()
+    target_model = (
+        body.model.strip()
+        if body and body.model and body.model.strip()
+        else (
+            active_model
+            if target_provider == active_provider
+            else ProviderFactory.default_model_for(target_provider)
+        )
+    )
+    result = ProviderFactory.check_connectivity(
+        provider=target_provider,
+        model=target_model,
+        app_settings=settings,
+    )
     return LLMHealthCheckResponse(**result)
 
 
 @router.put("/simulation", response_model=PublicSettingsResponse)
-def update_simulation_settings(body: SimulationSettingsUpdate) -> PublicSettingsResponse:
+def update_simulation_settings(
+    body: SimulationSettingsUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> PublicSettingsResponse:
     """Update auto-simulation qubit threshold clamped to configured hardware limit."""
     settings.auto_simulate_threshold = min(body.auto_simulate_threshold, settings.max_circuit_qubits)
-    return get_public_settings()
+    return _build_public_settings(db, extract_presented_session_id(request))

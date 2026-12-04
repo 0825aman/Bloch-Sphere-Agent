@@ -37,6 +37,55 @@ DEFAULT_MODELS: dict[str, str] = {
     "ollama": "qwen2.5:7b",
 }
 
+_SAFE_MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+
+PROVIDER_CATALOG: tuple[dict[str, Any], ...] = (
+    {
+        "provider": "groq",
+        "label": "Groq Cloud",
+        "description": "Fast cloud LPU inference for open-weight tool-calling models",
+        "models": [
+            {"id": "qwen/qwen3.8-27b", "label": "Qwen 3.8 27B (Default)"},
+            {"id": "openai/gpt-oss-20b", "label": "GPT-OSS 20B (High Free Quota)"},
+            {"id": "qwen/qwen3-32b", "label": "Qwen 3 32B"},
+            {"id": "llama-3.3-70b-versatile", "label": "Llama 3.3 70B Versatile"},
+            {"id": "llama-3.1-8b-instant", "label": "Llama 3.1 8B Instant"},
+        ],
+    },
+    {
+        "provider": "openrouter",
+        "label": "OpenRouter",
+        "description": "Multi-model router supporting OpenAI, Anthropic, DeepSeek, Qwen & Llama",
+        "models": [
+            {"id": "qwen/qwen-2.5-72b-instruct", "label": "Qwen 2.5 72B Instruct"},
+            {"id": "meta-llama/llama-3.3-70b-instruct:free", "label": "Llama 3.3 70B (Free)"},
+            {"id": "deepseek/deepseek-chat-v3-0324:free", "label": "DeepSeek V3 (Free)"},
+            {"id": "openai/gpt-4o-mini", "label": "OpenAI GPT-4o Mini"},
+        ],
+    },
+    {
+        "provider": "watsonx",
+        "label": "IBM watsonx.ai",
+        "description": "Enterprise IBM Granite & Mistral foundation models",
+        "models": [
+            {"id": "ibm/granite-4-h-small", "label": "IBM Granite 4 H Small"},
+            {"id": "ibm/granite-3-8b-instruct", "label": "IBM Granite 3 8B Instruct"},
+            {"id": "mistralai/mistral-large", "label": "Mistral Large"},
+            {"id": "meta-llama/llama-3-3-70b-instruct", "label": "Llama 3.3 70B Instruct"},
+        ],
+    },
+    {
+        "provider": "ollama",
+        "label": "Ollama (Local Dev)",
+        "description": "Local self-hosted models via Ollama HTTP runtime",
+        "models": [
+            {"id": "qwen2.5:7b", "label": "Qwen 2.5 7B"},
+            {"id": "llama3.1:8b", "label": "Llama 3.1 8B"},
+            {"id": "mistral:7b", "label": "Mistral 7B"},
+        ],
+    },
+)
+
 _SECRET_PATTERNS = (
     re.compile(r"gsk_[A-Za-z0-9_-]{8,}"),
     re.compile(r"sk-(?:or-)?[A-Za-z0-9_-]{8,}"),
@@ -102,6 +151,40 @@ class ProviderFactory:
     def configured_providers(app_settings: Optional[Settings] = None) -> list[str]:
         cfg = app_settings or settings
         return [p for p in SUPPORTED_PROVIDERS if ProviderFactory.is_provider_configured(p, cfg)]
+
+    @staticmethod
+    def is_valid_model_name(model_name: str) -> bool:
+        return bool(_SAFE_MODEL_RE.fullmatch(model_name.strip()))
+
+    @staticmethod
+    def _is_localhost_url(url: str) -> bool:
+        lower = url.lower().strip()
+        return "localhost" in lower or "127.0.0.1" in lower
+
+    @staticmethod
+    def provider_catalog(app_settings: Optional[Settings] = None) -> list[dict[str, Any]]:
+        cfg = app_settings or settings
+        items: list[dict[str, Any]] = []
+        for entry in PROVIDER_CATALOG:
+            provider = entry["provider"]
+            configured = ProviderFactory.is_provider_configured(provider, cfg)
+            if (
+                provider == "ollama"
+                and cfg.is_production
+                and ProviderFactory._is_localhost_url(cfg.ollama_base_url)
+            ):
+                configured = False
+            items.append(
+                {
+                    "provider": provider,
+                    "label": entry["label"],
+                    "description": entry["description"],
+                    "default_model": ProviderFactory.default_model_for(provider),
+                    "configured": configured,
+                    "models": list(entry["models"]),
+                }
+            )
+        return items
 
     @staticmethod
     def create_chat_model(

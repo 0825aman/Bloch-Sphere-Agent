@@ -43,6 +43,7 @@ from app.api.dependencies import (
     require_approval_access,
     require_circuit_access,
     require_execution_access,
+    resolve_effective_llm_for_session,
     resolve_session_id,
 )
 from app.api.ws import manager as ws_manager
@@ -249,6 +250,14 @@ async def agent_chat(
             max_age=60 * 60 * 24 * 30,
         )
 
+    active_provider, active_model = resolve_effective_llm_for_session(db, session_id, settings)
+    effective_settings = (
+        settings.model_copy(update={"llm_provider": active_provider, "llm_model": active_model})
+        if (active_provider, active_model)
+        != (settings.llm_provider.lower().strip(), settings.llm_model.strip())
+        else settings
+    )
+
     try:
         result = await anyio.to_thread.run_sync(
             lambda: run_agent_turn(
@@ -259,7 +268,7 @@ async def agent_chat(
                 session_id=session_id,
                 selected_qubit=body.selected_qubit,
                 selected_gate_id=body.selected_gate_id,
-                app_settings=settings,
+                app_settings=effective_settings,
             )
         )
     except RateLimitExceededError as exc:

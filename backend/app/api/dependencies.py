@@ -18,6 +18,8 @@ from typing import Optional
 from fastapi import HTTPException, Request, WebSocket
 from sqlalchemy.orm import Session
 
+from app.config import Settings, settings
+from app.core.agent.providers import ProviderFactory
 from app.db import repositories
 from app.db.models import (
     AgentApprovalRequestModel,
@@ -200,3 +202,37 @@ def require_execution_access(
         raise HTTPException(status_code=404, detail=f"Agent execution '{execution_id}' not found")
     enforce_session_record_access(execution.session_id, caller_session_id, resource_label="agent execution")
     return execution
+
+
+def resolve_effective_llm_for_session(
+    db: Session,
+    session_id: Optional[str],
+    app_settings: Optional[Settings] = None,
+) -> tuple[str, str]:
+    """
+    Resolve caller-selected (provider, model) persisted on their session,
+    falling back cleanly to server defaults if absent, expired, or unconfigured.
+    """
+    cfg = app_settings or settings
+    if session_id:
+        row = repositories.get_user_session(db, session_id)
+        now = _utcnow()
+        if (
+            row is not None
+            and row.revoked_at is None
+            and row.expires_at >= now
+            and row.llm_provider
+        ):
+            provider = row.llm_provider.lower().strip()
+            ollama_prod_blocked = (
+                provider == "ollama"
+                and cfg.is_production
+                and ProviderFactory._is_localhost_url(cfg.ollama_base_url)
+            )
+            if (
+                not ollama_prod_blocked
+                and ProviderFactory.is_provider_configured(provider, cfg)
+            ):
+                model = (row.llm_model or "").strip() or ProviderFactory.default_model_for(provider)
+                return provider, model
+    return cfg.llm_provider.lower().strip(), cfg.llm_model.strip()
