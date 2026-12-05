@@ -126,6 +126,8 @@ export default function TourOverlay({ targetTimeoutMs = 2000 }: TourOverlayProps
 
     let cancelled = false
     let pollTimer: number | undefined
+    let settleTimer: number | undefined
+    let rafId: number | undefined
     let resizeObserver: ResizeObserver | undefined
     let mutationObserver: MutationObserver | undefined
     const startedAt = Date.now()
@@ -139,6 +141,10 @@ export default function TourOverlay({ targetTimeoutMs = 2000 }: TourOverlayProps
         // ignore in non-layout environments
       }
       setTargetRect(el.getBoundingClientRect())
+      if (typeof window.requestAnimationFrame === 'function') {
+        rafId = window.requestAnimationFrame(() => remeasureTarget())
+      }
+      settleTimer = window.setTimeout(() => remeasureTarget(), 80)
 
       window.addEventListener('resize', remeasureTarget)
       window.addEventListener('scroll', remeasureTarget, true)
@@ -174,12 +180,16 @@ export default function TourOverlay({ targetTimeoutMs = 2000 }: TourOverlayProps
     return () => {
       cancelled = true
       if (pollTimer !== undefined) window.clearTimeout(pollTimer)
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer)
+      if (rafId !== undefined && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId)
+      }
       window.removeEventListener('resize', remeasureTarget)
       window.removeEventListener('scroll', remeasureTarget, true)
       resizeObserver?.disconnect()
       mutationObserver?.disconnect()
     }
-  }, [isActive, stepIndex, step, targetTimeoutMs, next, totalSteps, remeasureTarget])
+  }, [isActive, stepIndex, step, isMobile, targetTimeoutMs, next, totalSteps, remeasureTarget])
 
   // Subscribe to interactive advanceOn events (e.g. gate added, simulation completed)
   useEffect(() => {
@@ -288,29 +298,31 @@ export default function TourOverlay({ targetTimeoutMs = 2000 }: TourOverlayProps
   const cutWidth = Math.max(0, cutRight - cutLeft)
   const cutHeight = Math.max(0, cutBottom - cutTop)
 
+  const stripPointerClass = step.interactive ? 'pointer-events-none' : 'pointer-events-auto'
+
   return (
     <div data-testid="tour-overlay-active" className="fixed inset-0 z-[60] pointer-events-none">
       {hasVisibleCutout ? (
         <>
-          {/* 4-strip dimmed backdrop framing the spotlight cutout so interactive targets remain clickable */}
+          {/* 4-strip dimmed backdrop framing the spotlight cutout (allows full canvas drag/click on interactive steps) */}
           <div
             aria-hidden="true"
-            className="fixed left-0 right-0 top-0 bg-black/60 transition-all duration-200 motion-reduce:transition-none pointer-events-auto"
+            className={`fixed left-0 right-0 top-0 bg-black/60 transition-all duration-200 motion-reduce:transition-none ${stripPointerClass}`}
             style={{ height: cutTop }}
           />
           <div
             aria-hidden="true"
-            className="fixed left-0 right-0 bottom-0 bg-black/60 transition-all duration-200 motion-reduce:transition-none pointer-events-auto"
+            className={`fixed left-0 right-0 bottom-0 bg-black/60 transition-all duration-200 motion-reduce:transition-none ${stripPointerClass}`}
             style={{ top: cutBottom }}
           />
           <div
             aria-hidden="true"
-            className="fixed left-0 bg-black/60 transition-all duration-200 motion-reduce:transition-none pointer-events-auto"
+            className={`fixed left-0 bg-black/60 transition-all duration-200 motion-reduce:transition-none ${stripPointerClass}`}
             style={{ top: cutTop, height: cutHeight, width: cutLeft }}
           />
           <div
             aria-hidden="true"
-            className="fixed right-0 bg-black/60 transition-all duration-200 motion-reduce:transition-none pointer-events-auto"
+            className={`fixed right-0 bg-black/60 transition-all duration-200 motion-reduce:transition-none ${stripPointerClass}`}
             style={{ top: cutTop, height: cutHeight, left: cutRight }}
           />
           {/* Accent spotlight highlight ring */}

@@ -319,6 +319,14 @@ def register_account(
 
     existing = repo.get_user_by_email(db, email)
     if existing is not None and existing.is_email_verified:
+        if existing.auth_provider == "google" and not existing.password_hash:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "GOOGLE_ACCOUNT_ONLY",
+                    "message": "This email is already registered with Google Sign-In. Click 'Continue with Google' to sign in.",
+                },
+            )
         raise HTTPException(
             status_code=409,
             detail={

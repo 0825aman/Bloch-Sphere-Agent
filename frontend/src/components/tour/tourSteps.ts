@@ -1,6 +1,6 @@
 import { useCircuitStore } from '../../store/circuitStore'
 import { useMultiSimStore } from '../../store/multiSimStore'
-import { useUIStore } from '../../store/uiStore'
+import { useUIStore, type BottomTab, type PlatformView } from '../../store/uiStore'
 
 export type TourStepKind = 'modal' | 'spotlight'
 export type TourPlacement = 'top' | 'bottom' | 'left' | 'right' | 'center'
@@ -20,13 +20,31 @@ export interface TourStep {
   advanceOn?: (onAdvance: () => void) => () => void
 }
 
-function openMobileNavIfNarrow(): void {
+function prepareStepUI(
+  view: PlatformView,
+  opts: {
+    leftPanel?: boolean
+    rightPanel?: boolean
+    bottomPanel?: boolean
+    bottomTab?: BottomTab
+    settings?: boolean
+    mobileNav?: boolean
+  } = {},
+): void {
   const ui = useUIStore.getState()
-  if (typeof window !== 'undefined' && window.innerWidth < 768) {
-    ui.setMobileMenuOpen(true)
-  } else {
-    ui.setMobileMenuOpen(false)
+  ui.setSettingsOpen(Boolean(opts.settings))
+  ui.setMobileMenuOpen(Boolean(opts.mobileNav))
+  ui.setBottomPanelOpen(Boolean(opts.bottomPanel))
+  if (opts.bottomTab) {
+    ui.setActiveBottomTab(opts.bottomTab)
   }
+  if (opts.leftPanel !== undefined) {
+    ui.setLeftPanelOpen(opts.leftPanel)
+  }
+  if (opts.rightPanel !== undefined) {
+    ui.setRightPanelOpen(opts.rightPanel)
+  }
+  ui.setActiveView(view)
 }
 
 export const TOUR_STEPS: TourStep[] = [
@@ -38,12 +56,7 @@ export const TOUR_STEPS: TourStep[] = [
     description:
       'Build multi-qubit quantum circuits visually, verify statevectors and 3D Bloch spheres with Qiskit, and collaborate with a grounded AI assistant.',
     placement: 'center',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setSettingsOpen(false)
-      ui.setMobileMenuOpen(false)
-      ui.setActiveView('composer')
-    },
+    before: () => prepareStepUI('composer'),
   },
   {
     id: 'top-nav',
@@ -55,10 +68,8 @@ export const TOUR_STEPS: TourStep[] = [
     mobileTarget: '[data-tour="mobile-nav-drawer"]',
     placement: 'bottom',
     before: () => {
-      const ui = useUIStore.getState()
-      ui.setSettingsOpen(false)
-      ui.setActiveView('composer')
-      openMobileNavIfNarrow()
+      const isSmall = typeof window !== 'undefined' && window.innerWidth < 768
+      prepareStepUI('composer', { mobileNav: isSmall })
     },
   },
   {
@@ -68,13 +79,8 @@ export const TOUR_STEPS: TourStep[] = [
     description:
       'Explore quantum domains (QIS, Optimization, Simulation, ML) and launch starter templates like Bell or GHZ states directly into the Composer.',
     target: '[data-tour="home-templates"]',
-    placement: 'top',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setMobileMenuOpen(false)
-      ui.setSettingsOpen(false)
-      ui.setActiveView('home')
-    },
+    placement: 'bottom',
+    before: () => prepareStepUI('home'),
   },
   {
     id: 'create-project',
@@ -84,12 +90,7 @@ export const TOUR_STEPS: TourStep[] = [
       'Organize work into dedicated projects. Each project stores its own circuits, simulation runs, and AI Agent chat threads with per-project and per-circuit deletion controls.',
     target: '[data-tour="create-project-card"]',
     placement: 'right',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setMobileMenuOpen(false)
-      ui.setSettingsOpen(false)
-      ui.setActiveView('projects')
-    },
+    before: () => prepareStepUI('projects'),
   },
   {
     id: 'composer-qubits',
@@ -99,13 +100,7 @@ export const TOUR_STEPS: TourStep[] = [
       'Welcome to the Circuit Composer workbench. Use the Qubit Manager in the left panel to add or remove qubits once a circuit is open.',
     target: '[data-tour="qubit-manager"]',
     placement: 'right',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setMobileMenuOpen(false)
-      ui.setSettingsOpen(false)
-      ui.setActiveView('composer')
-      ui.setLeftPanelOpen(true)
-    },
+    before: () => prepareStepUI('composer', { leftPanel: true }),
   },
   {
     id: 'gate-library',
@@ -118,11 +113,7 @@ export const TOUR_STEPS: TourStep[] = [
     interactive: true,
     interactiveHint:
       'If a circuit is open, drag or click any gate to auto-advance—or click Next to continue.',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setActiveView('composer')
-      ui.setLeftPanelOpen(true)
-    },
+    before: () => prepareStepUI('composer', { leftPanel: true }),
     advanceOn: (onAdvance) => {
       let currentCircuitId = useCircuitStore.getState().circuit?.circuit_id ?? null
       let currentGateCount = useCircuitStore.getState().circuit?.gates.length ?? 0
@@ -152,10 +143,7 @@ export const TOUR_STEPS: TourStep[] = [
       'Arrange gates across snapped time steps, connect controlled gates (CX, CZ, CCX), use bottom-right zoom controls, or remove gates with Delete or the × handle. Empty workspaces let you create a circuit right here.',
     target: '[data-tour="circuit-canvas"]',
     placement: 'bottom',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setActiveView('composer')
-    },
+    before: () => prepareStepUI('composer'),
   },
   {
     id: 'gate-properties',
@@ -165,11 +153,7 @@ export const TOUR_STEPS: TourStep[] = [
       'Click any gate on the canvas to inspect its target/control qubits and step index, or dial in θ angles and π presets for Rx, Ry, and Rz rotations.',
     target: '[data-tour="gate-properties"]',
     placement: 'left',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setActiveView('composer')
-      ui.setRightPanelOpen(true)
-    },
+    before: () => prepareStepUI('composer', { rightPanel: true }),
   },
   {
     id: 'bloch-sphere',
@@ -179,11 +163,7 @@ export const TOUR_STEPS: TourStep[] = [
       'Visualize single-qubit reduced states (partial trace from Qiskit simulations) or test single-qubit rotations interactively in Playground mode.',
     target: '[data-tour="bloch-sphere"]',
     placement: 'left',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setActiveView('composer')
-      ui.setRightPanelOpen(true)
-    },
+    before: () => prepareStepUI('composer', { rightPanel: true }),
   },
   {
     id: 'run-simulation',
@@ -196,10 +176,7 @@ export const TOUR_STEPS: TourStep[] = [
     interactive: true,
     interactiveHint:
       'If a circuit is open, click ▶ Run to simulate and auto-advance—or click Next to continue.',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setActiveView('composer')
-    },
+    before: () => prepareStepUI('composer'),
     advanceOn: (onAdvance) => {
       let sawRunning = useMultiSimStore.getState().isRunning
       const baselineSimId = useMultiSimStore.getState().currentResult?.simulation_id ?? null
@@ -228,12 +205,7 @@ export const TOUR_STEPS: TourStep[] = [
       'Inspect exact complex amplitudes, measurement probabilities, entanglement pairs, shot histograms, and step-by-step gate evolution.',
     target: '[data-tour="bottom-drawer"]',
     placement: 'top',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setActiveView('composer')
-      ui.setActiveBottomTab('inspector')
-      ui.setBottomPanelOpen(true)
-    },
+    before: () => prepareStepUI('composer', { bottomPanel: true, bottomTab: 'inspector' }),
   },
   {
     id: 'ai-agent',
@@ -243,12 +215,7 @@ export const TOUR_STEPS: TourStep[] = [
       'Ask the quantum assistant to explain amplitudes or propose circuit edits. Proposed gate and qubit changes are staged for your approval—nothing mutates automatically.',
     target: '[data-tour="bottom-drawer"]',
     placement: 'top',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setActiveView('composer')
-      ui.setActiveBottomTab('agent')
-      ui.setBottomPanelOpen(true)
-    },
+    before: () => prepareStepUI('composer', { bottomPanel: true, bottomTab: 'agent' }),
   },
   {
     id: 'history-export',
@@ -258,12 +225,7 @@ export const TOUR_STEPS: TourStep[] = [
       'Compare circuit revisions semantically, restore earlier versions non-destructively, or export circuits and simulation evidence as OpenQASM 2.0/3.0, JSON, CSV, or reports.',
     target: '[data-tour="bottom-tabs-history-export"]',
     placement: 'top',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setActiveView('composer')
-      ui.setActiveBottomTab('history')
-      ui.setBottomPanelOpen(true)
-    },
+    before: () => prepareStepUI('composer', { bottomPanel: true, bottomTab: 'history' }),
   },
   {
     id: 'workloads',
@@ -272,12 +234,8 @@ export const TOUR_STEPS: TourStep[] = [
     description:
       'Track saved simulation runs, execution status, shot statistics, and backend runtime limits across your active circuit.',
     target: '[data-tour="workloads-overview"]',
-    placement: 'top',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setBottomPanelOpen(false)
-      ui.setActiveView('workloads')
-    },
+    placement: 'bottom',
+    before: () => prepareStepUI('workloads'),
   },
   {
     id: 'learn-docs',
@@ -286,12 +244,8 @@ export const TOUR_STEPS: TourStep[] = [
     description:
       'Browse interactive walkthrough tutorials, quantum gate matrix definitions, and QubitLab REST API endpoint documentation.',
     target: '[data-tour="learn-docs-hub"]',
-    placement: 'top',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setBottomPanelOpen(false)
-      ui.setActiveView('learn')
-    },
+    placement: 'bottom',
+    before: () => prepareStepUI('learn'),
   },
   {
     id: 'settings',
@@ -301,11 +255,7 @@ export const TOUR_STEPS: TourStep[] = [
       'Switch Light/Dark/System themes, choose and health-check your active LLM provider using the Quantum Model Cards, and click "Take the tour again" whenever you want a refresher.',
     target: '[data-tour="settings-modal"]',
     placement: 'bottom',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setBottomPanelOpen(false)
-      ui.setSettingsOpen(true)
-    },
+    before: () => prepareStepUI('learn', { settings: true }),
   },
   {
     id: 'finish',
@@ -315,12 +265,6 @@ export const TOUR_STEPS: TourStep[] = [
     description:
       'Create a project, compose circuits on the canvas or launch a Home starter template, simulate with Qiskit, and replay this tour anytime from Settings or the top bar.',
     placement: 'center',
-    before: () => {
-      const ui = useUIStore.getState()
-      ui.setSettingsOpen(false)
-      ui.setMobileMenuOpen(false)
-      ui.setBottomPanelOpen(false)
-      ui.setActiveView('composer')
-    },
+    before: () => prepareStepUI('composer'),
   },
 ]

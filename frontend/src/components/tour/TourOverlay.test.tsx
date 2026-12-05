@@ -172,6 +172,9 @@ describe('Interactive Onboarding Tour', () => {
     await waitFor(() => expect(completeSpy).toHaveBeenCalledTimes(1))
     expect(useTourStore.getState().isActive).toBe(false)
     expect(useAuthStore.getState().user?.has_completed_onboarding).toBe(true)
+
+    // Silent background retry succeeds without leaving pending timers
+    await waitFor(() => expect(completeSpy).toHaveBeenCalledTimes(2), { timeout: 3000 })
   })
 
   it('supports replay from SettingsPanel ("Take the tour again") and keyboard shortcuts with Esc confirmation', async () => {
@@ -357,5 +360,66 @@ describe('Interactive Onboarding Tour', () => {
     expect(
       await screen.findByRole('heading', { name: /Bottom Drawer: State Inspector/i }),
     ).toBeInTheDocument()
+  })
+
+  it('walks through all 17 steps via TourTooltip buttons with pointer-events-auto active', async () => {
+    vi.spyOn(authApi, 'getCurrentUser').mockResolvedValue({
+      authenticated: true,
+      session_id: 'sess_walk',
+      expires_at: '2026-12-12T00:00:00Z',
+      user: { ...EXISTING_USER },
+    })
+    const completeSpy = vi.spyOn(authApi, 'completeOnboarding').mockResolvedValue({
+      has_completed_onboarding: true,
+      user: { ...EXISTING_USER, has_completed_onboarding: true },
+    })
+
+    render(<WorkspaceLayout />)
+    expect(await screen.findByRole('button', { name: 'Create Project' })).toBeInTheDocument()
+
+    // Start tour from header button
+    fireEvent.click(screen.getByRole('button', { name: 'Replay tour' }))
+    expect(
+      await screen.findByRole('heading', { name: /Welcome to QubitLab, Existing Researcher!/i }),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Start tour' }))
+
+    // Walk every spotlight step (Step 2 through Step 16) clicking Next and verifying pointer-events-auto
+    for (let idx = 1; idx < TOUR_STEPS.length - 1; idx++) {
+      const step = TOUR_STEPS[idx]
+      expect(await screen.findByText(`Step ${idx + 1} of ${TOUR_STEPS.length}`)).toBeInTheDocument()
+      expect(await screen.findByRole('heading', { name: step.title })).toBeInTheDocument()
+      const dialog = screen.getByRole('dialog', { name: step.title })
+      expect(dialog.className).toContain('pointer-events-auto')
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    }
+
+    // Lands cleanly on Finish step (Step 17), tests Back -> Step 16 -> Back -> Step 15 (Settings closes) -> Finish
+    expect(
+      await screen.findByRole('heading', { name: /You are all set to build in QubitLab/i }),
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(
+      await screen.findByRole('heading', { name: 'QubitLab Settings' }),
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(
+      await screen.findByRole('heading', { name: 'Learn & Technical Reference' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'QubitLab Settings' })).not.toBeInTheDocument()
+
+    // Advance back through Settings -> Finish and complete
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByText(`Step 16 of ${TOUR_STEPS.length}`)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(
+      await screen.findByRole('heading', { name: /You are all set to build in QubitLab/i }),
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Get started' }))
+    await waitFor(() => expect(completeSpy).toHaveBeenCalledTimes(1))
+    expect(useTourStore.getState().isActive).toBe(false)
   })
 })

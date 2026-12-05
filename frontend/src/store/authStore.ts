@@ -28,7 +28,7 @@ interface AuthState {
   clearMessages: () => void
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore = create<AuthState>((set, get) => ({
   status: 'checking',
   user: null,
   providers: null,
@@ -210,6 +210,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   completeOnboarding: async () => {
+    const targetUserId = get().user?.user_id ?? null
     set((s) => ({
       user: s.user ? { ...s.user, has_completed_onboarding: true } : s.user,
     }))
@@ -218,6 +219,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
       try {
         const res = await authApi.completeOnboarding()
+        if (targetUserId && get().user?.user_id && get().user?.user_id !== targetUserId) return
         set((s) => ({
           user: s.user ? { ...s.user, ...res.user, has_completed_onboarding: true } : res.user,
         }))
@@ -225,13 +227,9 @@ export const useAuthStore = create<AuthState>((set) => ({
       } catch {
         if (attempt >= retryDelaysMs.length) return
         await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]))
-        // Stop retrying if user logged out in the meantime.
-        let currentStatus: AuthStatus | null = null
-        set((s) => {
-          currentStatus = s.status
-          return s
-        })
-        if (currentStatus !== 'authenticated') return
+        const { status, user } = get()
+        if (status !== 'authenticated') return
+        if (targetUserId && user?.user_id !== targetUserId) return
       }
     }
   },

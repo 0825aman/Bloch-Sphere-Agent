@@ -99,13 +99,13 @@ export default function LearnDocsView() {
   return (
     <main className="flex-1 min-h-0 overflow-y-auto bg-ql-bg text-ql-text">
       <div
-        data-tour="learn-docs-hub"
         className="mx-auto py-10 space-y-10"
         style={{
           width: 'min(calc(100% - 2 * var(--page-gutter)), var(--content-max-width))',
         }}
       >
-        <section className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-ql-border pb-6">
+        <div data-tour="learn-docs-hub" className="space-y-6">
+          <section className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-ql-border pb-6">
           <div className="space-y-1">
             <div className="text-xs font-semibold uppercase tracking-wider text-ql-text-muted">
               Interactive Tutorials, Documentation &amp; API Reference
@@ -139,6 +139,7 @@ export default function LearnDocsView() {
         </section>
 
         <CategorySelector selected={selectedCategory} onSelect={setSelectedCategory} />
+        </div>
 
         {launchError && (
           <div

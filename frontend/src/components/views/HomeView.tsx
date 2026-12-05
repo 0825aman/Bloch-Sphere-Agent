@@ -169,50 +169,48 @@ curl -X POST ${apiOrigin}/api/v1/agent/chat \\
         </section>
 
         {/* ── 2. Resource Search & Domain Category Selector (design.md §8) ── */}
-        <section
-          aria-labelledby="resources-heading"
-          data-tour="home-templates"
-          className="space-y-6"
-        >
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div>
-              <h2 id="resources-heading" className="text-xl sm:text-2xl font-normal text-ql-text">
-                Explore by Quantum Domain
-              </h2>
-              <p className="text-sm text-ql-text-muted mt-1">
-                Filter tutorials, starter circuits, and technical references across QIS, Optimization, Simulation, and ML.
-              </p>
-            </div>
+        <section aria-labelledby="resources-heading" className="space-y-6">
+          <div data-tour="home-templates" className="space-y-6">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+              <div>
+                <h2 id="resources-heading" className="text-xl sm:text-2xl font-normal text-ql-text">
+                  Explore by Quantum Domain
+                </h2>
+                <p className="text-sm text-ql-text-muted mt-1">
+                  Filter tutorials, starter circuits, and technical references across QIS, Optimization, Simulation, and ML.
+                </p>
+              </div>
 
-            <div className="w-full md:w-80">
-              <label htmlFor="home-resource-search" className="sr-only">
-                Search for resources
-              </label>
-              <div className="relative flex items-center">
-                <input
-                  id="home-resource-search"
-                  type="search"
-                  value={resourceSearch}
-                  onChange={(e) => setResourceSearch(e.target.value)}
-                  placeholder="Search for resources"
-                  className="w-full h-10 pl-3 pr-8 bg-ql-surface border border-ql-border text-sm text-ql-text
-                             placeholder:text-ql-text-muted rounded focus:outline-none focus:border-ql-accent"
-                />
-                {resourceSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setResourceSearch('')}
-                    className="absolute right-2 text-xs text-ql-text-muted hover:text-ql-text px-1"
-                    aria-label="Clear search"
-                  >
-                    ✕
-                  </button>
-                )}
+              <div className="w-full md:w-80">
+                <label htmlFor="home-resource-search" className="sr-only">
+                  Search for resources
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    id="home-resource-search"
+                    type="search"
+                    value={resourceSearch}
+                    onChange={(e) => setResourceSearch(e.target.value)}
+                    placeholder="Search for resources"
+                    className="w-full h-10 pl-3 pr-8 bg-ql-surface border border-ql-border text-sm text-ql-text
+                               placeholder:text-ql-text-muted rounded focus:outline-none focus:border-ql-accent"
+                  />
+                  {resourceSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setResourceSearch('')}
+                      className="absolute right-2 text-xs text-ql-text-muted hover:text-ql-text px-1"
+                      aria-label="Clear search"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
 
-          <CategorySelector selected={selectedCategory} onSelect={setSelectedCategory} />
+            <CategorySelector selected={selectedCategory} onSelect={setSelectedCategory} />
+          </div>
 
           {/* Active Category Overview + Local Compute Access Card */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

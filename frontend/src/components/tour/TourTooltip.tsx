@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { TourPlacement } from './tourSteps'
 
 interface TourTooltipProps {
@@ -20,28 +20,39 @@ interface TourTooltipProps {
 }
 
 const TOOLTIP_WIDTH = 360
-const ESTIMATED_HEIGHT = 235
+const DEFAULT_TOOLTIP_HEIGHT = 240
 const GAP = 14
 const VIEWPORT_MARGIN = 12
 
 function computeDesktopPosition(
   rect: DOMRect | null,
   preferred: TourPlacement,
+  measuredHeight: number,
 ): { top: number; left: number } {
   if (typeof window === 'undefined') return { top: 80, left: 24 }
   const vw = window.innerWidth
   const vh = window.innerHeight
   const width = Math.min(TOOLTIP_WIDTH, vw - VIEWPORT_MARGIN * 2)
+  const height = Math.max(160, measuredHeight || DEFAULT_TOOLTIP_HEIGHT)
 
   if (!rect || (rect.width === 0 && rect.height === 0) || preferred === 'center') {
     return {
-      top: Math.max(VIEWPORT_MARGIN, Math.round((vh - ESTIMATED_HEIGHT) / 2)),
+      top: Math.max(VIEWPORT_MARGIN, Math.round((vh - height) / 2)),
       left: Math.max(VIEWPORT_MARGIN, Math.round((vw - width) / 2)),
     }
   }
 
-  const fitsBottom = rect.bottom + GAP + ESTIMATED_HEIGHT <= vh - VIEWPORT_MARGIN
-  const fitsTop = rect.top - GAP - ESTIMATED_HEIGHT >= VIEWPORT_MARGIN
+  // Tall/large spotlight (e.g., Settings modal or full Circuit canvas): dock cleanly at bottom-right
+  // so primary controls (Settings top/footer controls, TopNav bar) remain unobstructed.
+  if (rect.height > vh * 0.65 && rect.width > vw * 0.45) {
+    return {
+      top: Math.max(VIEWPORT_MARGIN, vh - height - 20),
+      left: Math.max(VIEWPORT_MARGIN, vw - width - 20),
+    }
+  }
+
+  const fitsBottom = rect.bottom + GAP + height <= vh - VIEWPORT_MARGIN
+  const fitsTop = rect.top - GAP - height >= VIEWPORT_MARGIN
   const fitsRight = rect.right + GAP + width <= vw - VIEWPORT_MARGIN
   const fitsLeft = rect.left - GAP - width >= VIEWPORT_MARGIN
 
@@ -65,24 +76,24 @@ function computeDesktopPosition(
       left = rect.left + rect.width / 2 - width / 2
       break
     case 'top':
-      top = rect.top - GAP - ESTIMATED_HEIGHT
+      top = rect.top - GAP - height
       left = rect.left + rect.width / 2 - width / 2
       break
     case 'right':
-      top = rect.top + rect.height / 2 - ESTIMATED_HEIGHT / 2
+      top = rect.top + rect.height / 2 - height / 2
       left = rect.right + GAP
       break
     case 'left':
-      top = rect.top + rect.height / 2 - ESTIMATED_HEIGHT / 2
+      top = rect.top + rect.height / 2 - height / 2
       left = rect.left - GAP - width
       break
     default:
-      top = (vh - ESTIMATED_HEIGHT) / 2
+      top = (vh - height) / 2
       left = (vw - width) / 2
   }
 
   return {
-    top: Math.max(VIEWPORT_MARGIN, Math.min(Math.round(top), vh - ESTIMATED_HEIGHT - VIEWPORT_MARGIN)),
+    top: Math.max(VIEWPORT_MARGIN, Math.min(Math.round(top), vh - height - VIEWPORT_MARGIN)),
     left: Math.max(VIEWPORT_MARGIN, Math.min(Math.round(left), vw - width - VIEWPORT_MARGIN)),
   }
 }
@@ -106,6 +117,14 @@ export default function TourTooltip({
 }: TourTooltipProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const nextButtonRef = useRef<HTMLButtonElement>(null)
+  const [measuredHeight, setMeasuredHeight] = useState(DEFAULT_TOOLTIP_HEIGHT)
+
+  useLayoutEffect(() => {
+    const h = containerRef.current?.offsetHeight
+    if (h && h > 0 && h !== measuredHeight) {
+      setMeasuredHeight(h)
+    }
+  }, [stepIndex, isSkipConfirmOpen, interactive, measuredHeight])
 
   useEffect(() => {
     if (
@@ -135,7 +154,7 @@ export default function TourTooltip({
   }
 
   const pct = Math.round(((stepIndex + 1) / totalSteps) * 100)
-  const pos = computeDesktopPosition(targetRect, placement)
+  const pos = computeDesktopPosition(targetRect, placement, measuredHeight)
 
   return (
     <div
@@ -157,8 +176,8 @@ export default function TourTooltip({
       }
       className={
         isMobile
-          ? 'fixed inset-x-3 bottom-3 z-[70] rounded-md border border-ql-border bg-ql-surface text-ql-text p-4 space-y-3 transition-all duration-200 motion-reduce:transition-none'
-          : 'fixed z-[70] rounded-md border border-ql-border bg-ql-surface text-ql-text p-4 space-y-3 transition-all duration-200 motion-reduce:transition-none'
+          ? 'fixed inset-x-3 bottom-3 z-[70] pointer-events-auto rounded-md border border-ql-border bg-ql-surface text-ql-text p-4 space-y-3 transition-all duration-200 motion-reduce:transition-none'
+          : 'fixed z-[70] pointer-events-auto rounded-md border border-ql-border bg-ql-surface text-ql-text p-4 space-y-3 transition-all duration-200 motion-reduce:transition-none'
       }
     >
       {/* Progress */}

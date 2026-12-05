@@ -62,7 +62,6 @@ export default function WorkloadsView() {
   return (
     <main className="flex-1 min-h-0 overflow-y-auto bg-ql-bg text-ql-text">
       <div
-        data-tour="workloads-overview"
         className="mx-auto py-10 space-y-8"
         style={{
           width: 'min(calc(100% - 2 * var(--page-gutter)), var(--content-max-width))',
@@ -111,7 +110,10 @@ export default function WorkloadsView() {
         </div>
 
         {/* Metrics Summary Grid */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        <section
+          data-tour="workloads-overview"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6"
+        >
           <div className="resource-card space-y-1">
             <div className="text-xs text-ql-text-muted">Active Circuit</div>
             <div className="text-lg font-medium text-ql-text truncate">
